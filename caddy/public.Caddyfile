@@ -1,0 +1,13 @@
+{
+	default_sni {$MESH_HOST}
+}
+
+{$MESH_HOST} {
+	reverse_proxy meshcentral:8080
+}
+
+{$APP_HOST} {
+	reverse_proxy app:3000 {
+		flush_interval -1
+	}
+}

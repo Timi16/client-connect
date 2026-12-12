@@ -1,0 +1,10 @@
+# Same network testing. Caddy signs its own certificate; agents pin it through MeshCentral.
+{
+	auto_https disable_redirects
+	default_sni {$MESH_HOST}
+}
+
+https://{$MESH_HOST} {
+	tls internal
+	reverse_proxy meshcentral:8080
+}
