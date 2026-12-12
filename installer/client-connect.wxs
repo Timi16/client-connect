@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  One window, one button. The MSI carries the agent's own installer and runs it:
+  it does not own the installed agent, because MeshCentral looks after that file.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Client Connect Remote Access" Manufacturer="Client Connect" Language="1033"
+           Version="$(var.Version)" UpgradeCode="6C1F0B52-6F0B-4C57-9E0D-0C1C7B8C2A41">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="Lets your Client Connect operator view and control this computer" />
+    <Media Id="1" Cabinet="setup.cab" EmbedCab="yes" />
+    <MajorUpgrade DowngradeErrorMessage="A newer Client Connect installer was already used on this computer. Ask for a new link." />
+
+    <!-- The agent has its own entry in Windows Apps. Ours stays hidden so there is only one. -->
+    <Property Id="ARPSYSTEMCOMPONENT" Value="1" />
+    <!-- Always copy our files, even if the version already there looks newer. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="System64Folder" />
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="COMPANYDIR" Name="Client Connect">
+          <Directory Id="SETUPDIR" Name="Setup">
+            <Component Id="Setup" Guid="B2E5B1B4-7C0E-4D0C-8F0F-5C7A3D0A9E11" Win64="yes">
+              <File Id="SetupExe" Name="ClientConnectSetup.exe" Source="ClientConnectSetup.exe" KeyPath="yes" />
+              <File Id="CleanupCmd" Name="cleanup.cmd" Source="cleanup.cmd" />
+              <File Id="Licenses" Name="LICENSES.txt" Source="LICENSES.txt" />
+            </Component>
+          </Directory>
+          <!-- Written after the agent created its entry: uninstalling it there removes both. -->
+          <Component Id="AppsEntry" Guid="0F7C8A36-2B7E-4B43-9C55-3E1A8F6D7B20" Win64="yes">
+            <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\clientconnectagent" Name="UninstallString" Type="string" Value="MsiExec.exe /X[ProductCode]" KeyPath="yes" />
+            <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\clientconnectagent" Name="Publisher" Type="string" Value="Client Connect" />
+            <RemoveFolder Id="RemoveCompanyDir" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Setup" />
+      <ComponentRef Id="AppsEntry" />
+    </Feature>
+
+    <!--
+      Safety net after the agent's own uninstaller. If that one fails for any reason, remote access
+      must still end: remove the service, the Apps entry and the files.
+    -->
+    <CustomAction Id="FindCmd" Property="CMD" Value="[System64Folder]cmd.exe" />
+    <CustomAction Id="Cleanup" Property="CMD" ExeCommand="/c &quot;&quot;[SETUPDIR]cleanup.cmd&quot;&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="UndoCleanup" Property="CMD" ExeCommand="/c &quot;&quot;[SETUPDIR]cleanup.cmd&quot;&quot;" Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="UndoAgent" FileKey="SetupExe" ExeCommand="-fulluninstall" Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="InstallAgent" FileKey="SetupExe" ExeCommand="-fullinstall" Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- The agent always reports success, so check that its service really exists. -->
+    <CustomAction Id="FindSc" Property="SC" Value="[System64Folder]sc.exe" />
+    <CustomAction Id="CheckAgent" Property="SC" ExeCommand="query clientconnectagent" Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="UninstallAgent" FileKey="SetupExe" ExeCommand="-fulluninstall" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <!-- Explicit numbers: the builder does not place custom actions reliably by itself. -->
+    <InstallExecuteSequence>
+      <Custom Action="FindSc" Sequence="1010" />
+      <Custom Action="FindCmd" Sequence="1020" />
+      <RemoveExistingProducts Sequence="1450" />
+      <!-- An upgrade keeps the agent in place, so the computer keeps its identity on the server. -->
+      <Custom Action="UninstallAgent" Sequence="1700">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="Cleanup" Sequence="1710">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <!-- Undo steps run in reverse order: the agent's uninstaller first, then the cleanup. -->
+      <Custom Action="UndoCleanup" Sequence="4005">NOT Installed AND NOT WIX_UPGRADE_DETECTED</Custom>
+      <Custom Action="UndoAgent" Sequence="4010">NOT Installed AND NOT WIX_UPGRADE_DETECTED</Custom>
+      <Custom Action="InstallAgent" Sequence="4020">NOT (REMOVE="ALL")</Custom>
+      <Custom Action="CheckAgent" Sequence="4030">NOT (REMOVE="ALL")</Custom>
+    </InstallExecuteSequence>
+
+    <UIRef Id="OneStep" />
+  </Product>
+
+  <Fragment>
+    <UI Id="OneStep">
+      <TextStyle Id="Body" FaceName="Segoe UI" Size="9" />
+      <TextStyle Id="Heading" FaceName="Segoe UI" Size="15" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="Body" />
+      <Property Id="ErrorDialog" Value="ErrorDlg" />
+      <ProgressText Action="InstallAgent">Connecting this computer...</ProgressText>
+      <ProgressText Action="UninstallAgent">Removing the agent...</ProgressText>
+
+      <Dialog Id="InstallDlg" Width="340" Height="190" Title="Client Connect">
+        <Control Id="Install" Type="PushButton" X="190" Y="162" Width="66" Height="18" Default="yes" ElevationShield="yes" Text="Install">
+          <!-- Running the same MSI again puts the agent back instead of offering repair options. -->
+          <Publish Property="REINSTALL" Value="ALL" Condition="Installed" />
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="262" Y="162" Width="58" Height="18" Cancel="yes" Text="Cancel">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+        <Control Id="Heading" Type="Text" X="20" Y="16" Width="300" Height="22" NoPrefix="yes" Text="{\Heading}Allow remote access to this computer" />
+        <Control Id="Disclosure" Type="Text" X="20" Y="44" Width="308" Height="40" NoPrefix="yes" Text="This installs remote access software. The Client Connect operator can see this screen and control the mouse and keyboard at any time, whether or not you are using the computer." />
+        <Control Id="Notice" Type="Text" X="20" Y="88" Width="308" Height="34" NoPrefix="yes" Text="It runs in the background. Nothing appears on your screen while they are connected, so you will not be told when they are watching. You can uninstall it at any time in Windows Settings &gt; Apps." />
+        <Control Id="Trust" Type="Text" X="20" Y="128" Width="308" Height="14" NoPrefix="yes" Text="Only continue if you know and trust the person who sent you this." />
+        <Control Id="Line" Type="Line" X="0" Y="152" Width="340" Height="0" />
+      </Dialog>
+
+      <Dialog Id="ProgressDlg" Width="340" Height="110" Title="Client Connect" Modeless="yes">
+        <Control Id="Cancel" Type="PushButton" X="262" Y="82" Width="58" Height="18" Disabled="yes" Cancel="yes" Text="Cancel" />
+        <Control Id="Heading" Type="Text" X="20" Y="16" Width="300" Height="22" NoPrefix="yes" Text="{\Heading}Installing..." />
+        <Control Id="Action" Type="Text" X="20" Y="46" Width="300" Height="12" NoPrefix="yes">
+          <Subscribe Event="ActionText" Attribute="Text" />
+        </Control>
+        <Control Id="Bar" Type="ProgressBar" X="20" Y="64" Width="300" Height="10" ProgressBlocks="yes" Text="Progress">
+          <Subscribe Event="SetProgress" Attribute="Progress" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="FailedDlg" Width="340" Height="110" Title="Client Connect">
+        <Control Id="Close" Type="PushButton" X="262" Y="82" Width="58" Height="18" Default="yes" Cancel="yes" Text="Close">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+        <Control Id="Heading" Type="Text" X="20" Y="16" Width="300" Height="22" NoPrefix="yes" Text="{\Heading}Not installed" />
+        <Control Id="Text" Type="Text" X="20" Y="46" Width="300" Height="26" NoPrefix="yes" Text="Client Connect was not installed. Open the file again to retry, and choose Yes when Windows asks for permission." />
+      </Dialog>
+
+      <Dialog Id="ErrorDlg" Width="300" Height="100" Title="Client Connect" ErrorDialog="yes">
+        <Control Id="ErrorText" Type="Text" X="20" Y="14" Width="260" Height="52" NoPrefix="yes" Text="Something went wrong." />
+        <Control Id="Y" Type="PushButton" X="100" Y="74" Width="56" Height="17" Text="Yes"><Publish Event="EndDialog" Value="ErrorYes" /></Control>
+        <Control Id="N" Type="PushButton" X="100" Y="74" Width="56" Height="17" Text="No"><Publish Event="EndDialog" Value="ErrorNo" /></Control>
+        <Control Id="A" Type="PushButton" X="100" Y="74" Width="56" Height="17" Text="Cancel"><Publish Event="EndDialog" Value="ErrorAbort" /></Control>
+        <Control Id="C" Type="PushButton" X="100" Y="74" Width="56" Height="17" Text="Cancel"><Publish Event="EndDialog" Value="ErrorCancel" /></Control>
+        <Control Id="I" Type="PushButton" X="100" Y="74" Width="56" Height="17" Text="Ignore"><Publish Event="EndDialog" Value="ErrorIgnore" /></Control>
+        <Control Id="O" Type="PushButton" X="100" Y="74" Width="56" Height="17" Text="OK"><Publish Event="EndDialog" Value="ErrorOk" /></Control>
+        <Control Id="R" Type="PushButton" X="100" Y="74" Width="56" Height="17" Text="Retry"><Publish Event="EndDialog" Value="ErrorRetry" /></Control>
+      </Dialog>
+
+      <InstallUISequence>
+        <!-- <Show Dialog="InstallDlg" After="CostFinalize">NOT REMOVE</Show> -->
+        <Show Dialog="ProgressDlg" Before="ExecuteAction">1</Show>
+        <Show Dialog="FailedDlg" OnExit="error" />
+      </InstallUISequence>
+    </UI>
+  </Fragment>
+</Wix>
