@@ -1,0 +1,256 @@
+import "server-only";
+import { EventEmitter } from "node:events";
+import { randomUUID } from "node:crypto";
+import type { Enrollment, Machine, MachineType, Snapshot, StartedSession } from "@/lib/types";
+import { UserError } from "./auth";
+import { db } from "./db";
+import { env } from "./env";
+import { MeshClient } from "./mesh";
+
+type MachineRow = Machine & { meshcentral_device_id: string };
+interface SessionRow {
+  id: string; machine_id: string; mesh_share_id: string; expires_at: number; status: string; device_id: string;
+}
+
+const PING_TIMEOUT = 2 * 60_000;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+class Core extends EventEmitter {
+  readonly mesh = new MeshClient();
+  private pings = new Map<string, number>();
+  /** The Windows session each remote session shows. Null is the console. */
+  private screens = new Map<string, number | null>();
+  private starting = new Set<string>();
+  private removals = new Map<string, { attempts: number; nextAt: number }>();
+  private syncing = false;
+  private syncAgain = false;
+  private sweeping = false;
+
+  start() {
+    this.setMaxListeners(100);
+    db().exec("UPDATE machines SET status = 'unknown'");
+    this.mesh.on("up", () => void this.sync());
+    this.mesh.on("devices", () => void this.sync());
+    this.mesh.on("down", () => {
+      // Not "offline": we simply cannot see the machines right now.
+      db().exec("UPDATE machines SET status = 'unknown'");
+      this.changed();
+    });
+    this.mesh.start();
+    setInterval(() => void this.sync(), 60_000);
+    setInterval(() => void this.sweep(), 15_000);
+  }
+
+  private changed() { this.emit("change"); }
+
+  // --- Machines ---
+
+  private async sync() {
+    if (!this.mesh.connected) return;
+    if (this.syncing) { this.syncAgain = true; return; }
+    this.syncing = true;
+    try {
+      do {
+        this.syncAgain = false;
+        this.store(await this.mesh.nodes());
+        await sleep(250); // MeshCentral sends changes in bursts
+      } while (this.syncAgain);
+    } catch (error) {
+      console.error("Could not refresh machines:", (error as Error).message);
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  private store(nodes: Awaited<ReturnType<MeshClient["nodes"]>>) {
+    const now = Date.now();
+    const save = db().prepare(`
+      INSERT INTO machines (id, hostname, operating_system, status, last_seen, meshcentral_device_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (meshcentral_device_id) DO UPDATE SET
+        hostname = excluded.hostname,
+        operating_system = coalesce(excluded.operating_system, operating_system),
+        status = excluded.status,
+        last_seen = coalesce(excluded.last_seen, last_seen)`);
+    const seen = new Set<string>();
+    for (const node of nodes) {
+      const online = ((node.conn ?? 0) & 1) !== 0;
+      save.run(randomUUID(), node.name, node.osdesc ?? null, online ? "online" : "offline", online ? now : null, node._id, now);
+      seen.add(node._id);
+    }
+    const rows = db().prepare("SELECT * FROM machines").all() as unknown as MachineRow[];
+    for (const row of rows) {
+      if (!seen.has(row.meshcentral_device_id)) {
+        db().prepare("UPDATE machines SET status = 'offline' WHERE id = ?").run(row.id);
+      } else if (row.enrollment === "revoked") {
+        // A revoked machine came back, for example because it was offline when it was revoked.
+        void this.purge(row.meshcentral_device_id);
+      }
+    }
+    this.changed();
+  }
+
+  snapshot(): Snapshot {
+    const machines = db().prepare(`
+      SELECT id, hostname, label, operating_system, status, enrollment, last_seen, machine_type, parent_machine_id, created_at
+      FROM machines ORDER BY coalesce(label, hostname) COLLATE NOCASE, created_at`).all() as unknown as Machine[];
+    return { connected: this.mesh.connected, machines: machines.map((machine) => ({ ...machine })) };
+  }
+
+  private machine(id: string): MachineRow {
+    const row = db().prepare("SELECT * FROM machines WHERE id = ?").get(id) as unknown as MachineRow | undefined;
+    if (!row) throw new UserError("That machine no longer exists.", 404);
+    return row;
+  }
+
+  updateMachine(id: string, change: { label?: string | null; enrollment?: Enrollment; machine_type?: MachineType; parent_machine_id?: string | null }) {
+    const row = this.machine(id);
+    const type = change.machine_type ?? row.machine_type;
+    let parent = change.parent_machine_id === undefined ? row.parent_machine_id : change.parent_machine_id;
+    if (type === "physical") parent = null;
+    if (parent) {
+      if (parent === id) throw new UserError("A machine cannot be its own host.");
+      if (this.machine(parent).machine_type !== "physical") throw new UserError("The host must be a physical machine.");
+    }
+    if (type === "vm" && db().prepare("SELECT 1 FROM machines WHERE parent_machine_id = ?").get(id)) {
+      throw new UserError("This machine hosts other VMs. Move them to another host first.");
+    }
+    if (change.enrollment) this.removals.delete(row.meshcentral_device_id);
+    const label = change.label === undefined ? row.label : change.label?.trim() || null;
+    db().prepare("UPDATE machines SET label = ?, enrollment = ?, machine_type = ?, parent_machine_id = ? WHERE id = ?")
+      .run(label, change.enrollment ?? row.enrollment, type, parent, id);
+    this.changed();
+  }
+
+  async revoke(id: string) {
+    const row = this.machine(id);
+    if (!this.mesh.connected) throw new UserError("Not connected to MeshCentral. Try again in a moment.", 503);
+    db().prepare("UPDATE machines SET enrollment = 'revoked' WHERE id = ?").run(id);
+    this.changed();
+    for (const session of this.openSessions("s.machine_id = ?", id)) await this.endSession(session.id);
+    this.removals.delete(row.meshcentral_device_id);
+    await this.purge(row.meshcentral_device_id);
+  }
+
+  /**
+   * Uninstalls the agent and removes the device. The block itself does not depend on this:
+   * startSession() refuses anything that is not approved. Retries back off from 1 to 60
+   * minutes, because an agent that cannot uninstall itself reconnects within seconds.
+   */
+  private async purge(deviceId: string) {
+    const previous = this.removals.get(deviceId);
+    if (previous && previous.nextAt > Date.now()) return;
+    const attempts = (previous?.attempts ?? 0) + 1;
+    this.removals.set(deviceId, { attempts, nextAt: Date.now() + Math.min(60, 2 ** (attempts - 1)) * 60_000 });
+    try {
+      this.mesh.uninstallAgent(deviceId);
+      await sleep(3000); // let the agent receive the command before it is disconnected
+      await this.mesh.removeDevice(deviceId);
+    } catch (error) {
+      // sync() finds the machine again and retries.
+      console.error("Could not remove a revoked machine yet:", (error as Error).message);
+    }
+  }
+
+  // --- Remote sessions ---
+
+  private openSessions(where = "1 = 1", ...params: string[]): SessionRow[] {
+    return db().prepare(`
+      SELECT s.*, m.meshcentral_device_id AS device_id FROM remote_sessions s
+      JOIN machines m ON m.id = s.machine_id WHERE s.ended_at IS NULL AND ${where}`).all(...params) as unknown as SessionRow[];
+  }
+
+  async startSession(machineId: string): Promise<StartedSession> {
+    const row = this.machine(machineId);
+    if (row.enrollment !== "approved") throw new UserError("Approve this machine before connecting to it.", 403);
+    if (!this.mesh.connected) throw new UserError("Not connected to MeshCentral. Try again in a moment.", 503);
+    if (row.status !== "online") throw new UserError("This machine is offline.", 409);
+    if (this.starting.has(machineId)) throw new UserError("A session is already starting for this machine.", 409);
+
+    this.starting.add(machineId);
+    try {
+      for (const session of this.openSessions("s.machine_id = ?", machineId)) await this.endSession(session.id);
+      const minutes = env.sessionMinutes;
+      const [share, screen] = await Promise.all([
+        this.mesh.shareDesktop(row.meshcentral_device_id, minutes),
+        row.operating_system?.includes("Windows") ? this.mesh.activeSession(row.meshcentral_device_id) : null,
+      ]);
+      const id = randomUUID(), now = Date.now(), expiresAt = now + minutes * 60_000;
+      db().prepare(`INSERT INTO remote_sessions (id, machine_id, mesh_share_id, started_at, expires_at, status)
+        VALUES (?, ?, ?, ?, ?, 'active')`).run(id, machineId, share.shareId, now, expiresAt);
+      this.pings.set(id, now);
+      this.screens.set(id, screen ?? null);
+      // The machine may have been revoked while MeshCentral was answering.
+      if (this.machine(machineId).enrollment !== "approved") {
+        await this.endSession(id);
+        throw new UserError("This machine was just removed.", 403);
+      }
+      const url = new URL(share.url.pathname + share.url.search, env.viewerUrl).toString();
+      return { id, url, screen: screen ?? null, expiresAt };
+    } finally {
+      this.starting.delete(machineId);
+    }
+  }
+
+  /** Keeps a session open, and says which Windows session to show now that people may have signed in or out. */
+  async ping(id: string): Promise<{ screen: number | null }> {
+    const [session] = this.openSessions("s.id = ? AND s.status = 'active'", id);
+    if (!session) throw new UserError("This session has ended.", 410);
+    this.pings.set(id, Date.now());
+    const current = this.screens.get(id) ?? null;
+    if (!this.machine(session.machine_id).operating_system?.includes("Windows")) return { screen: current };
+    const screen = await this.mesh.activeSession(session.device_id, current);
+    if (screen === undefined) return { screen: current }; // no answer: stay where we are
+    if (this.pings.has(id)) this.screens.set(id, screen);
+    return { screen };
+  }
+
+  async endSession(id: string, final: "ended" | "expired" = "ended") {
+    const [session] = this.openSessions("s.id = ?", id);
+    if (!session) return;
+    db().prepare("UPDATE remote_sessions SET status = 'ending' WHERE id = ?").run(id);
+    try {
+      await this.mesh.removeShare(session.device_id, session.mesh_share_id);
+      db().prepare("UPDATE remote_sessions SET status = ?, ended_at = ? WHERE id = ?").run(final, Date.now(), id);
+      this.pings.delete(id);
+      this.screens.delete(id);
+    } catch (error) {
+      // Stays "ending", so sweep() keeps trying until the link is really gone.
+      console.error("Could not close a session yet:", (error as Error).message);
+    }
+  }
+
+  /** Closes sessions that expired, lost their viewer, or failed to close earlier. */
+  private async sweep() {
+    if (this.sweeping) return;
+    this.sweeping = true;
+    try {
+      const now = Date.now();
+      for (const session of this.openSessions()) {
+        if (session.expires_at <= now) {
+          // MeshCentral enforces the same expiry itself, so this only updates our record.
+          db().prepare("UPDATE remote_sessions SET status = 'expired', ended_at = ? WHERE id = ?").run(now, session.id);
+          this.pings.delete(session.id);
+          this.screens.delete(session.id);
+          continue;
+        }
+        if (!this.pings.has(session.id)) this.pings.set(session.id, now); // after an app restart
+        const stale = now - this.pings.get(session.id)! > PING_TIMEOUT;
+        if (this.mesh.connected && (session.status === "ending" || stale)) await this.endSession(session.id);
+      }
+    } finally {
+      this.sweeping = false;
+    }
+  }
+}
+
+// Next.js can load this module more than once, but there must be only one connection.
+const store = globalThis as unknown as { __ccCore?: Core };
+
+export function core(): Core {
+  if (!store.__ccCore) {
+    store.__ccCore = new Core();
+    store.__ccCore.start();
+  }
+  return store.__ccCore;
+}
