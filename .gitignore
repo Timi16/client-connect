@@ -1,0 +1,10 @@
+.env
+runtime/
+backups/
+node_modules/
+.next/
+.DS_Store
+
+# local tooling / build artifacts
+.claude/
+*.tsbuildinfo
