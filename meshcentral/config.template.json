@@ -1,0 +1,37 @@
+{
+  "settings": {
+    "cert": "__MESH_HOST__",
+    "WANonly": true,
+    "port": 8080,
+    "aliasPort": 443,
+    "redirPort": 0,
+    "mpsPort": 0,
+    "exactPorts": true,
+    "tlsOffload": "172.30.77.0/24",
+    "sessionKey": "__SESSION_KEY__",
+    "agentPong": 60,
+    "selfUpdate": false,
+    "allowLoginToken": false,
+    "allowedFramingOrigins": ["__APP_URL__"],
+    "webRTC": false
+  },
+  "domains": {
+    "": {
+      "title": "Client Connect",
+      "title2": "Remote access",
+      "newAccounts": false,
+      "certUrl": "__CERT_URL__",
+      "allowedOrigin": ["__MESH_HOST__", "__VIEWER_HOST__"],
+      "guestDeviceSharing": { "maxSessionTime": 480 },
+      "userConsentFlags": { "desktopNotify": false, "desktopPrivacyBar": false },
+      "agentCustomization": {
+        "displayName": "Client Connect Remote Access Agent",
+        "description": "Allows your Client Connect operator to view and control this computer.",
+        "companyName": "Client Connect",
+        "serviceName": "clientconnectagent",
+        "fileName": "ClientConnect",
+        "installText": "This installs remote access software. Once installed, the Client Connect operator can see this screen and use its mouse and keyboard at any time, whether or not you are using the computer. It runs in the background and nothing appears on your screen while they are connected, so you will not be told when they are watching. You can uninstall it at any time from Windows Settings > Apps."
+      }
+    }
+  }
+}
