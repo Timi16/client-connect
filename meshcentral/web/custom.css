@@ -1,0 +1,14 @@
+/* Matches the MeshCentral viewer toolbar to the Client Connect screen frame.
+   custom.js adds .cc-viewer on the desktop sharing page only. */
+.cc-viewer {
+  body, #p11 { background: #0d1110 !important; }
+  #deskarea1, #deskarea4 { background: #1a201e !important; color: #cfd6d1 !important; font-size: 13px; }
+  #deskarea1 input[type=button], #deskarea4 input[type=button], #deskarea4 select {
+    background: #2a322f; color: #f1f4ef; border: 1px solid #46514c; border-radius: 3px; padding: 1px 8px; font: inherit;
+  }
+  #deskarea1 input[type=button]:hover, #deskarea4 input[type=button]:hover { background: #38423e; }
+  #deskarea4 #ccUnlock { background: #d8e6dc; color: #14201b; border-color: #d8e6dc; font-weight: 600; margin-right: 8px; }
+  #deskarea4 #ccUnlock:hover { background: #fff; }
+  #deskarea1 input:disabled, #deskarea4 input:disabled, #deskarea4 select:disabled { opacity: .45; }
+  #DeskSaveImageButton img { filter: invert(1); }
+}
