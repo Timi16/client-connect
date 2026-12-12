@@ -1,0 +1,103 @@
+name: client-connect
+
+services:
+  meshcentral:
+    image: ghcr.io/ylianst/meshcentral:1.3.2-slim
+    restart: unless-stopped
+    environment:
+      DYNAMIC_CONFIG: "false"
+      CONFIG_FILE: /opt/client-connect/config.json
+    volumes:
+      - ./runtime/config.json:/opt/client-connect/config.json:ro
+      - ./meshcentral/bootstrap.js:/opt/client-connect/bootstrap.js:ro
+      - ./meshcentral/web/custom.js:/opt/meshcentral/meshcentral-web/public/scripts/custom.js:ro
+      - ./meshcentral/web/custom.css:/opt/meshcentral/meshcentral-web/public/styles/custom.css:ro
+      - ./runtime/get:/opt/meshcentral/meshcentral-web/public/get:ro
+      - mesh-data:/opt/meshcentral/meshcentral-data
+      - mesh-files:/opt/meshcentral/meshcentral-files
+      - mesh-backups:/opt/meshcentral/meshcentral-backups
+    ports:
+      # Operator's browser on this computer only. Agents never use this port.
+      - "127.0.0.1:8086:8080"
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health.ashx"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+      start_period: 10s
+
+  app:
+    build: ./app
+    restart: unless-stopped
+    environment:
+      MESH_WS_URL: ws://meshcentral:8080/control.ashx
+      MESH_HOST: ${MESH_HOST:?run scripts/start.sh}
+      MESH_TOKEN_USER: ${MESH_TOKEN_USER:-}
+      MESH_TOKEN_PASS: ${MESH_TOKEN_PASS:-}
+      MESH_GROUP_ID: ${MESH_GROUP_ID:-}
+      INSTALL_TOKEN: ${INSTALL_TOKEN:?run scripts/start.sh}
+      VIEWER_URL: ${VIEWER_URL:?run scripts/start.sh}
+      APP_URL: ${APP_URL:?run scripts/start.sh}
+      OPERATOR_PASSWORD_HASH: ${OPERATOR_PASSWORD_HASH:?run scripts/start.sh}
+      SESSION_SECRET: ${SESSION_SECRET:?run scripts/start.sh}
+      SESSION_MINUTES: ${SESSION_MINUTES:-240}
+      DATABASE_PATH: /data/client-connect.db
+    volumes:
+      - app-data:/data
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks: [internal]
+    depends_on:
+      meshcentral:
+        condition: service_healthy
+
+  # Builds the Windows installer for the current address, then exits. Run by scripts/start.sh.
+  installer:
+    build: ./installer
+    profiles: [build]
+    environment:
+      MESH_HOST: ${MESH_HOST:-}
+      MESH_GROUP_ID: ${MESH_GROUP_ID:-}
+      INSTALL_TOKEN: ${INSTALL_TOKEN:-}
+    volumes:
+      - ./runtime/get:/out
+    networks: [internal]
+
+  # MODE=lan and MODE=public: TLS in front of MeshCentral.
+  caddy:
+    image: caddy:2-alpine
+    profiles: [lan, public]
+    restart: unless-stopped
+    environment:
+      MESH_HOST: ${MESH_HOST:-}
+      APP_HOST: ${APP_HOST:-}
+    volumes:
+      - ./caddy/${MODE:-lan}.Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    ports:
+      - "443:443"
+      - "80:80"
+    networks: [internal]
+
+  # MODE=tunnel: temporary public address for testing, no account or domain needed.
+  # It must not restart by itself, because every start gets a new address.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: "no"
+    command: tunnel --no-autoupdate --url http://meshcentral:8080
+    networks: [internal]
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.30.77.0/24
+
+volumes:
+  mesh-data:
+  mesh-files:
+  mesh-backups:
+  app-data:
+  caddy-data:
