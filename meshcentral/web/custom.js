@@ -16,6 +16,22 @@ if (/\/sharing$/.test(window.location.pathname)) {
     if (typeof connectDesktop === 'function' && desktop == null) connectDesktop(null, 1);
   });
 
+  // The dashboard (the cross-origin parent that embeds this viewer) can ask to hide the
+  // OPERATOR'S OWN cursor over the remote screen. This only toggles a local CSS class in
+  // the operator's browser: nothing is sent to the remote agent, and the remote computer's
+  // cursor is untouched. Strict on both source and origin (see acceptCursorMessage in
+  // app/src/lib/cursor.ts, which unit-tests this exact rule):
+  //   - must be embedded, and the sender must be our embedding parent
+  //   - origin must be a real http(s) origin (never an opaque "null" origin)
+  //   - payload must be our own well-formed cursor message
+  window.addEventListener('message', function (event) {
+    if (window.parent === window || event.source !== window.parent) return;
+    if (typeof event.origin !== 'string' || !/^https?:\/\/[^/]+$/.test(event.origin)) return;
+    var msg = event.data;
+    if (!msg || msg.source !== 'client-connect' || msg.type !== 'cursor' || typeof msg.hide !== 'boolean') return;
+    document.documentElement.classList.toggle('cc-hide-cursor', msg.hide === true);
+  });
+
   // Windows ignores clicks on its lock screen until it receives Ctrl+Alt+Del, which a browser
   // can never pass on from the keyboard. Give it its own button instead of a menu entry.
   function addUnlockButton() {

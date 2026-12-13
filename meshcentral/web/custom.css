@@ -12,3 +12,10 @@
   #deskarea1 input:disabled, #deskarea4 input:disabled, #deskarea4 select:disabled { opacity: .45; }
   #DeskSaveImageButton img { filter: invert(1); }
 }
+
+/* Client Connect: the operator can hide their OWN cursor over the remote screen.
+   This is viewer-side only, in the operator's browser — the remote computer's cursor
+   (painted into the video stream) is never affected. Toggled by custom.js. */
+html.cc-hide-cursor #Desk,
+html.cc-hide-cursor #DeskParent,
+html.cc-hide-cursor #deskarea3x { cursor: none !important; }
