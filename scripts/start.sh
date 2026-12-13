@@ -50,8 +50,9 @@ esac
 [ -n "$(get MESH_ADMIN_PASSWORD)" ] || put MESH_ADMIN_PASSWORD "$(secret 16)Aa1!"
 [ -n "$(get MESH_SESSION_KEY)" ] || put MESH_SESSION_KEY "$(secret 32)"
 [ -n "$(get SESSION_SECRET)" ] || put SESSION_SECRET "$(secret 32)"
-# How new accounts are created: invite (default) | open | email | closed.
-[ -n "$(get SIGNUP_MODE)" ] || put SIGNUP_MODE invite
+# How new accounts are created: open (default) | invite | email | closed.
+# Open lets anyone sign up with no code. Switch to invite to lock sign-ups down.
+[ -n "$(get SIGNUP_MODE)" ] || put SIGNUP_MODE open
 
 put MODE "$MODE"
 # Compose reads every variable even for a single service, so give it values before the first call.

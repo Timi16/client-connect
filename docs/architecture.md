@@ -281,7 +281,7 @@ This app can control other people's computers, so these rules apply from the fir
 - Passwords are stored as scrypt hashes (`salt:hash` hex), compared with a constant-time check. The app refuses to start without a `SESSION_SECRET`. Login and sign-up attempts are rate limited.
 - The session is a signed, HTTP-only, SameSite=strict cookie carrying the user id and an expiry; the signature is HMAC-SHA256 over the id and timestamps. Every API route verifies it, loads the user, and rejects a cookie issued before the user's `sessions_valid_from` (so a password change or "sign out everywhere" is immediate).
 - **Tenant isolation is enforced in the app, not in MeshCentral.** Every query is scoped by `user_id`, and a request for a machine or session the user does not own returns not-found. One compromised or buggy query must never cross tenants.
-- Sign-up is gated by `SIGNUP_MODE` (`open`, `invite`, `email`, `closed`; default `invite`), so a public deployment is not open to the world by accident. Invite codes are single-use.
+- Sign-up is controlled by `SIGNUP_MODE` (`open`, `invite`, `email`, `closed`; default `open`, so anyone can register — the intended free, self-serve product). Set it to `invite` (single-use codes), `email`, or `closed` to restrict registration on a given deployment.
 - Only Caddy publishes ports. The app, the installer builder and MeshCentral stay on the internal Docker network.
 - MeshCentral's own login page is also public, so its own new accounts are off and `admin` uses two-factor login. Client Connect runs its own user system; it does not create a MeshCentral account per tenant.
 - `cc-service` credentials stay on the server. They are never sent to the browser.

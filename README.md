@@ -18,9 +18,9 @@ Pick the mode that matches where the machines are:
 | `scripts/start.sh public mesh.example.com connect.example.com` | Running for real on a server, with two DNS names pointing at it |
 
 Then open http://localhost:3000 (or your own dashboard domain) and **create your
-account**. New sign-ups need an invite code by default; the first start prints
-one, and `scripts/invite.sh` makes more. Change how sign-ups work with
-`SIGNUP_MODE` in `.env`: `invite` (default), `open`, `email`, or `closed`.
+account**. Sign-ups are open by default: anyone can register with no code. To
+lock that down, set `SIGNUP_MODE` in `.env` to `invite` (codes from
+`scripts/invite.sh`), `email`, or `closed`.
 
 Each account is private: a user only ever sees the machines they added, in their
 own MeshCentral device group.
