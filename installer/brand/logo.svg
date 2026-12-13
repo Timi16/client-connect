@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" role="img" aria-label="Client Connect">
+  <!-- Drop-in brand mark. Replace this file with your own SVG (keep the 32x32 viewBox
+       and use currentColor so it follows the interface colours), then run
+       scripts/apply-branding.sh to push it into the app, the favicon and the installer. -->
+  <rect x="2.5" y="5.5" width="27" height="18" rx="3.5" stroke="currentColor" stroke-width="2.2"/>
+  <path d="M12 27.5h8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M16 23.5v4" stroke="currentColor" stroke-width="2.2"/>
+  <!-- connection arcs radiating from a live node -->
+  <circle cx="16" cy="14.5" r="2.2" fill="currentColor"/>
+  <path d="M20.6 14.5a4.6 4.6 0 0 0-4.6-4.6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <path d="M11.4 14.5a4.6 4.6 0 0 1 4.6-4.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+</svg>

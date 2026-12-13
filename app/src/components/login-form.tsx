@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,8 +28,8 @@ export function LoginForm() {
 
   return (
     <form onSubmit={submit} className="w-full max-w-[340px] rounded-lg border bg-card p-7 shadow-[0_1px_0_#fff_inset,0_10px_30px_-14px_rgb(0_0_0/0.35)]">
-      <h1 className="font-label text-3xl font-bold tracking-tight">Client Connect</h1>
-      <p className="mt-1 text-sm text-muted-foreground">Sign in to reach your machines.</p>
+      <Logo className="text-foreground" markClassName="size-8" />
+      <p className="mt-3 text-sm text-muted-foreground">Sign in to reach your machines.</p>
       <div className="mt-6 grid gap-2">
         <Label htmlFor="email">Email</Label>
         <Input id="email" name="email" type="email" autoComplete="email" required autoFocus className="h-10 bg-popover" />

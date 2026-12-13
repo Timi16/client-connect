@@ -76,6 +76,15 @@
 @layer components {
   .label { @apply font-label text-[13px] font-semibold tracking-[0.04em]; }
 
+  /* Brand mark. Uses the dropped-in SVG as a mask so it follows the text colour
+     and swapping branding/logo.svg needs no code change. */
+  .brand-mark {
+    display: inline-block;
+    background-color: currentColor;
+    -webkit-mask: url(/brand/logo.svg) center / contain no-repeat;
+    mask: url(/brand/logo.svg) center / contain no-repeat;
+  }
+
   /* A machined slot with a light in it. */
   .lamp {
     width: 9px; height: 9px; border-radius: 50%;

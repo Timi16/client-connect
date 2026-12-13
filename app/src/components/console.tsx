@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LogOut, Plus } from "lucide-react";
 import { AddMachine, type Installers } from "@/components/add-machine";
+import { Logo } from "@/components/logo";
 import { MachineList } from "@/components/machine-list";
 import { MachineSettings } from "@/components/machine-settings";
 import { Screen, type ScreenState } from "@/components/screen";
@@ -103,7 +104,7 @@ export function Console({ initial, installers, ready = true }: { initial: Snapsh
   return (
     <div className="grid h-dvh grid-rows-[auto_minmax(0,1fr)]">
       <header className="flex items-center gap-4 border-b px-5 py-2.5">
-        <h1 className="font-label text-2xl font-bold tracking-tight">Client Connect</h1>
+        <h1><Logo /></h1>
         {linkLost && (
           <p role="status" className="flex items-center gap-2 text-sm">
             <span className="lamp" data-state="unknown" />

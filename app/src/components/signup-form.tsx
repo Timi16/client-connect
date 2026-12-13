@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -42,7 +43,8 @@ export function SignupForm({ mode }: { mode: "open" | "invite" | "email" | "clos
 
   return (
     <form onSubmit={submit} className="w-full max-w-[340px] rounded-lg border bg-card p-7 shadow-[0_1px_0_#fff_inset,0_10px_30px_-14px_rgb(0_0_0/0.35)]">
-      <h1 className="font-label text-3xl font-bold tracking-tight">Create account</h1>
+      <Logo className="text-foreground" markClassName="size-8" />
+      <h1 className="mt-3 font-label text-2xl font-bold tracking-tight">Create your account</h1>
       <p className="mt-1 text-sm text-muted-foreground">Your machines stay private to you.</p>
       <div className="mt-6 grid gap-2">
         <Label htmlFor="name">Name <span className="text-muted-foreground">(optional)</span></Label>
