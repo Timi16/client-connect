@@ -51,7 +51,7 @@ services:
       meshcentral:
         condition: service_healthy
 
-  # Builds the Windows installer for the current address, then exits. Run by scripts/start.sh.
+  # Long-running service that builds each tenant's Windows installer on demand.
   installer:
     build: ./installer
     restart: unless-stopped
@@ -59,6 +59,7 @@ services:
       MESH_HOST: ${MESH_HOST:?run scripts/start.sh}
     volumes:
       - ./runtime/get:/out
+      - installer-cache:/cache
     expose: ["8099"]
     networks: [internal]
     depends_on:
@@ -102,3 +103,4 @@ volumes:
   mesh-backups:
   app-data:
   caddy-data:
+  installer-cache:

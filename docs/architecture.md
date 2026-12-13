@@ -251,11 +251,11 @@ Installers are built **per tenant, on demand**. A long-running builder service (
 
 **For the computer's owner:** open the file, click **Install**, choose **Yes** when Windows asks. The one window says what the software does. It closes by itself when the agent is running.
 
-**Contents:** this server's own agent, a cleanup script and the Apache 2.0 licence.
+**Contents:** this server's own agent, Microsoft's Visual C++ Redistributable, a cleanup script and the licences. The MSI is about 25 MB: most of that is the real, Microsoft-signed runtime, fetched unmodified at build time (cached, since it never changes per tenant) and installed quietly as a prerequisite. It is a genuine component, not filler; the size is never padded.
 
 | Action | What the MSI does |
 |---|---|
-| Install | Runs the agent with `-fullinstall`, elevated, then checks that its service exists |
+| Install | Installs the VC++ runtime quietly (ignoring "already present"), runs the agent with `-fullinstall`, elevated, then checks that its service exists |
 | Run the same file again | Installs the agent again |
 | Run a newer file | Replaces the old one. The agent keeps its identity |
 | Uninstall | Runs the agent with `-fulluninstall`, then `cleanup.cmd` removes anything left |

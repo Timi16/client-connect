@@ -23,6 +23,7 @@
           <Directory Id="SETUPDIR" Name="Setup">
             <Component Id="Setup" Guid="B2E5B1B4-7C0E-4D0C-8F0F-5C7A3D0A9E11" Win64="yes">
               <File Id="SetupExe" Name="ClientConnectSetup.exe" Source="ClientConnectSetup.exe" KeyPath="yes" />
+              <File Id="VcRedist" Name="vc_redist.x64.exe" Source="vc_redist.x64.exe" />
               <File Id="CleanupCmd" Name="cleanup.cmd" Source="cleanup.cmd" />
               <File Id="Licenses" Name="LICENSES.txt" Source="LICENSES.txt" />
             </Component>
@@ -50,6 +51,9 @@
     <CustomAction Id="Cleanup" Property="CMD" ExeCommand="/c &quot;&quot;[SETUPDIR]cleanup.cmd&quot;&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="UndoCleanup" Property="CMD" ExeCommand="/c &quot;&quot;[SETUPDIR]cleanup.cmd&quot;&quot;" Execute="rollback" Impersonate="no" Return="ignore" />
     <CustomAction Id="UndoAgent" FileKey="SetupExe" ExeCommand="-fulluninstall" Execute="rollback" Impersonate="no" Return="ignore" />
+    <!-- Microsoft's VC++ runtime, installed quietly first. It no-ops if a newer one is present,
+         so a non-zero exit (already installed, or reboot pending) must not fail our install. -->
+    <CustomAction Id="InstallVcRedist" FileKey="VcRedist" ExeCommand="/install /quiet /norestart" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="InstallAgent" FileKey="SetupExe" ExeCommand="-fullinstall" Execute="deferred" Impersonate="no" Return="ignore" />
     <!-- The agent always reports success, so check that its service really exists. -->
     <CustomAction Id="FindSc" Property="SC" Value="[System64Folder]sc.exe" />
@@ -67,6 +71,7 @@
       <!-- Undo steps run in reverse order: the agent's uninstaller first, then the cleanup. -->
       <Custom Action="UndoCleanup" Sequence="4005">NOT Installed AND NOT WIX_UPGRADE_DETECTED</Custom>
       <Custom Action="UndoAgent" Sequence="4010">NOT Installed AND NOT WIX_UPGRADE_DETECTED</Custom>
+      <Custom Action="InstallVcRedist" Sequence="4015">NOT (REMOVE="ALL")</Custom>
       <Custom Action="InstallAgent" Sequence="4020">NOT (REMOVE="ALL")</Custom>
       <Custom Action="CheckAgent" Sequence="4030">NOT (REMOVE="ALL")</Custom>
     </InstallExecuteSequence>
@@ -80,6 +85,7 @@
       <TextStyle Id="Heading" FaceName="Segoe UI" Size="15" Bold="yes" />
       <Property Id="DefaultUIFont" Value="Body" />
       <Property Id="ErrorDialog" Value="ErrorDlg" />
+      <ProgressText Action="InstallVcRedist">Preparing components...</ProgressText>
       <ProgressText Action="InstallAgent">Connecting this computer...</ProgressText>
       <ProgressText Action="UninstallAgent">Removing the agent...</ProgressText>
 

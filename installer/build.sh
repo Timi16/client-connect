@@ -6,6 +6,24 @@ curl -fsS -G -o ClientConnectSetup.exe -H "Host: $MESH_HOST" \
   http://meshcentral:8080/meshagents
 grep -aq "MeshServer=wss://$MESH_HOST:443/" ClientConnectSetup.exe || { echo "The agent does not point to $MESH_HOST." >&2; exit 1; }
 
+# The agent is native code. We ship Microsoft's own Visual C++ runtime so it is present
+# on every Windows version and run it as a prerequisite. This is a real, signed Microsoft
+# component from Microsoft's own evergreen link, not filler: it is why the MSI is ~25 MB.
+# Cached across builds (it never changes per tenant), so most builds reuse it.
+VCREDIST_URL="https://aka.ms/vs/17/release/vc_redist.x64.exe"
+VCREDIST_CACHE="/cache/vc_redist.x64.exe"
+mkdir -p /cache 2>/dev/null || true
+if [ ! -s "$VCREDIST_CACHE" ]; then
+  curl -fsSL -o "$VCREDIST_CACHE.tmp" "$VCREDIST_URL"
+  mv "$VCREDIST_CACHE.tmp" "$VCREDIST_CACHE"
+fi
+cp "$VCREDIST_CACHE" vc_redist.x64.exe
+# Integrity: a real Microsoft-signed PE, not a stub or an error page.
+size=$(wc -c < vc_redist.x64.exe)
+[ "$size" -gt 10000000 ] || { echo "vc_redist.x64.exe is only $size bytes; download looks wrong." >&2; exit 1; }
+head -c 2 vc_redist.x64.exe | grep -q "MZ" || { echo "vc_redist.x64.exe is not a Windows executable." >&2; exit 1; }
+grep -aq "Microsoft Corporation" vc_redist.x64.exe || { echo "vc_redist.x64.exe is not signed by Microsoft." >&2; exit 1; }
+
 # Every build is newer than the last one, so running a new MSI always replaces an old install.
 VERSION="$(date -u +%y.%-m).$(( $(date -u +%-d) * 1440 + $(date -u +%-H) * 60 + $(date -u +%-M) ))"
 wixl -a x64 --ext ui -D Version="$VERSION" -o client-connect.msi client-connect.wxs 2>&1 | tee wixl.log

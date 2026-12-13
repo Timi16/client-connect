@@ -6,6 +6,12 @@ connect to a Client Connect server that runs MeshCentral
 Version 2.0, reproduced below. MeshAgent also contains other open source software.
 Run "ClientConnectSetup.exe -licenses" to see those licences.
 
+This installer also bundles and runs the Microsoft Visual C++ Redistributable
+(vc_redist.x64.exe), downloaded unmodified from Microsoft at build time, to make
+sure the agent's runtime libraries are present. It is Microsoft software, provided
+under Microsoft's own licence terms, which the redistributable displays and which
+also permit redistributing it alongside software like this.
+
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/

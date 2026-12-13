@@ -28,7 +28,9 @@ own MeshCentral device group.
 ## Add a computer
 
 1. Click **Add machine**. The dashboard builds an installer tied to *your*
-   account (a few seconds the first time), then gives you a link to send.
+   account (a few seconds the first time), then gives you a link to send. The
+   download is about 25 MB: it bundles Microsoft's Visual C++ runtime, which it
+   installs as a prerequisite.
 2. The owner opens the download, clicks **Install** and chooses **Yes**. Windows
    may warn about an unknown publisher, because the installer is not code signed yet.
 3. Approve the computer when it appears in your dashboard, then click it.
