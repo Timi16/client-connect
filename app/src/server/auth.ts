@@ -14,26 +14,36 @@ function same(a: string, b: string) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-/** The signed-in user's id, or null. Verifies the cookie signature and expiry. */
-export async function currentUserId(): Promise<string | null> {
+/** Parses and verifies the cookie signature and expiry. Does not check revocation. */
+async function readCookie(): Promise<{ userId: string; issued: number } | null> {
   const value = (await cookies()).get(COOKIE)?.value;
   if (!value) return null;
-  const [userId, expires, signature] = value.split(".");
-  if (!userId || !expires || !signature) return null;
-  if (!same(signature, sign(`${userId}.${expires}`))) return null;
+  const [userId, issued, expires, signature] = value.split(".");
+  if (!userId || !issued || !expires || !signature) return null;
+  if (!same(signature, sign(`${userId}.${issued}.${expires}`))) return null;
   if (Number(expires) <= Date.now()) return null;
-  return userId;
+  return { userId, issued: Number(issued) };
 }
 
-/** The signed-in user row, or null (also null if the account was since deleted). */
+/** The signed-in user row, or null (also null if the account was deleted or its logins were revoked). */
 export async function currentUser(): Promise<User | null> {
-  const id = await currentUserId();
-  return id ? getUser(id) : null;
+  const parsed = await readCookie();
+  if (!parsed) return null;
+  const user = getUser(parsed.userId);
+  // "Sign out everywhere" and password changes move sessions_valid_from forward.
+  if (!user || parsed.issued < user.sessions_valid_from) return null;
+  return user;
+}
+
+/** True when there is a valid, non-revoked session. For redirecting away from the auth pages. */
+export async function isSignedIn(): Promise<boolean> {
+  return (await currentUser()) !== null;
 }
 
 export async function signIn(userId: string) {
+  const issued = String(Date.now());
   const expires = String(Date.now() + LIFETIME_MS);
-  const value = `${userId}.${expires}.${sign(`${userId}.${expires}`)}`;
+  const value = `${userId}.${issued}.${expires}.${sign(`${userId}.${issued}.${expires}`)}`;
   (await cookies()).set(COOKIE, value, {
     httpOnly: true,
     sameSite: "strict",

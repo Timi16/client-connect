@@ -11,6 +11,7 @@ export interface User {
   mesh_group_id: string | null;
   install_token: string;
   email_verified: number;
+  sessions_valid_from: number;
   created_at: number;
 }
 
@@ -18,7 +19,7 @@ interface UserRow extends User {
   password_hash: string;
 }
 
-const PUBLIC = "id, email, name, mesh_group_id, install_token, email_verified, created_at";
+const PUBLIC = "id, email, name, mesh_group_id, install_token, email_verified, sessions_valid_from, created_at";
 
 // --- Passwords (scrypt, stored as salt:hash in hex) ---
 
@@ -122,6 +123,22 @@ export function signUp(input: SignUpInput): User {
   }
 
   return getUser(id)!;
+}
+
+/** Invalidates every existing login for this user (used by "sign out everywhere" and password changes). */
+export function revokeSessions(userId: string) {
+  db().prepare("UPDATE users SET sessions_valid_from = ? WHERE id = ?").run(Date.now(), userId);
+}
+
+/** Changes the password after checking the current one, then invalidates other logins. */
+export function changePassword(userId: string, current: unknown, next: unknown) {
+  const row = db().prepare("SELECT password_hash FROM users WHERE id = ?").get(userId) as { password_hash: string } | undefined;
+  if (!row || !passwordMatches(typeof current === "string" ? current : "", row.password_hash)) {
+    throw new UserError("Your current password is not correct.", 401);
+  }
+  const password = checkPassword(next);
+  db().prepare("UPDATE users SET password_hash = ?, sessions_valid_from = ? WHERE id = ?")
+    .run(hashPassword(password), Date.now(), userId);
 }
 
 /** Returns the user if the email and password match, otherwise null. */

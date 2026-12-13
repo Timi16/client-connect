@@ -18,6 +18,7 @@ const SCHEMA = `
     mesh_group_id TEXT UNIQUE,
     install_token TEXT NOT NULL UNIQUE,
     email_verified INTEGER NOT NULL DEFAULT 0,
+    sessions_valid_from INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
   ) STRICT;
 
@@ -69,6 +70,7 @@ function migrate(database: DatabaseSync) {
   // Upgrade a single-tenant database created before accounts existed: the column
   // must exist before the index that uses it, hence after SCHEMA rather than in it.
   addColumn(database, "machines", "user_id", "TEXT REFERENCES users(id) ON DELETE CASCADE");
+  addColumn(database, "users", "sessions_valid_from", "INTEGER NOT NULL DEFAULT 0");
   database.exec("CREATE INDEX IF NOT EXISTS machines_by_user ON machines(user_id)");
 }
 

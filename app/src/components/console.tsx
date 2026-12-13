@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { LogOut, Plus } from "lucide-react";
 import { AddMachine, type Installers } from "@/components/add-machine";
 import { Logo } from "@/components/logo";
@@ -105,6 +106,10 @@ export function Console({ initial, installers, ready = true }: { initial: Snapsh
     <div className="grid h-dvh grid-rows-[auto_minmax(0,1fr)]">
       <header className="flex items-center gap-4 border-b px-5 py-2.5">
         <h1><Logo /></h1>
+        <nav className="hidden gap-1 md:flex">
+          <Link href="/activity" className="rounded px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-accent/60">Activity</Link>
+          <Link href="/account" className="rounded px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-accent/60">Account</Link>
+        </nav>
         {linkLost && (
           <p role="status" className="flex items-center gap-2 text-sm">
             <span className="lamp" data-state="unknown" />

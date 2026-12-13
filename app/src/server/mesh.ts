@@ -141,6 +141,14 @@ export class MeshClient extends EventEmitter {
     return reply.meshid;
   }
 
+  /** Deletes a device group and its devices (used when a tenant deletes their account). */
+  async deleteGroup(meshid: string) {
+    const reply = await this.request({ action: "deletemesh", meshid });
+    if (typeof reply.result === "string" && reply.result.toLowerCase() !== "ok") {
+      throw new Error(`MeshCentral could not delete the device group: ${reply.result}`);
+    }
+  }
+
   /** Asks a Windows machine who is signed in. Undefined means it did not answer. */
   async activeSession(nodeId: string, current: number | null = null): Promise<number | null | undefined> {
     try {

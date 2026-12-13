@@ -25,6 +25,17 @@ export interface Installers {
   arm64: string;
 }
 
+export type SessionStatus = "active" | "ending" | "ended" | "expired";
+
+export interface SessionInfo {
+  id: string;
+  machine_id: string;
+  machine_name: string;
+  started_at: number;
+  ended_at: number | null;
+  status: SessionStatus;
+}
+
 export interface StartedSession {
   id: string;
   url: string;

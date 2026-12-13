@@ -1,7 +1,7 @@
 import "server-only";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import type { Enrollment, Installers, Machine, MachineType, Snapshot, StartedSession } from "@/lib/types";
+import type { Enrollment, Installers, Machine, MachineType, SessionInfo, Snapshot, StartedSession } from "@/lib/types";
 import { UserError } from "./auth";
 import { setMeshGroup, type User } from "./users";
 import { db } from "./db";
@@ -281,6 +281,26 @@ class Core extends EventEmitter {
   async endSessionFor(userId: string, id: string) {
     const [session] = this.openSessions("s.id = ? AND m.user_id = ?", id, userId);
     if (session) await this.endSession(id);
+  }
+
+  /** This tenant's recent remote sessions, newest first, for the Activity page. */
+  listSessions(userId: string): SessionInfo[] {
+    return db().prepare(`
+      SELECT s.id, s.machine_id, coalesce(m.label, m.hostname) AS machine_name,
+             s.started_at, s.ended_at, s.status
+      FROM remote_sessions s JOIN machines m ON m.id = s.machine_id
+      WHERE m.user_id = ? ORDER BY s.started_at DESC LIMIT 100`).all(userId) as unknown as SessionInfo[];
+  }
+
+  /** Deletes a tenant: ends sessions, removes their device group, and deletes the account (cascades machines). */
+  async deleteTenant(user: User) {
+    for (const session of this.openSessions("m.user_id = ?", user.id)) await this.endSession(session.id);
+    if (user.mesh_group_id && this.mesh.connected) {
+      try { await this.mesh.deleteGroup(user.mesh_group_id); }
+      catch (error) { console.error("Could not delete the tenant group:", (error as Error).message); }
+    }
+    db().prepare("DELETE FROM users WHERE id = ?").run(user.id);
+    this.changed();
   }
 
   private async endSession(id: string, final: "ended" | "expired" = "ended") {
