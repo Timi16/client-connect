@@ -3,6 +3,17 @@
 }
 
 {$MESH_HOST} {
+	# The per-tenant installer is a public download. Make it embed and download
+	# cleanly from any website: force a download with a clean name, allow
+	# cross-origin fetches, and drop the framing restriction for this file only.
+	@installer path_regexp \.msi$
+	header @installer {
+		Content-Disposition "attachment; filename=\"ClientConnect.msi\""
+		Access-Control-Allow-Origin "*"
+		-Content-Security-Policy
+		-X-Frame-Options
+		defer
+	}
 	reverse_proxy meshcentral:8080
 }
 
