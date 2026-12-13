@@ -41,6 +41,7 @@ services:
       SIGNUP_MODE: ${SIGNUP_MODE:-invite}
       SESSION_SECRET: ${SESSION_SECRET:?run scripts/start.sh}
       SESSION_MINUTES: ${SESSION_MINUTES:-240}
+      CAMERA_ICE_SERVERS: ${CAMERA_ICE_SERVERS:-}
       DATABASE_PATH: /data/client-connect.db
     volumes:
       - app-data:/data

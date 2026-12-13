@@ -1,61 +1,7 @@
 import "server-only";
 import { DatabaseSync } from "node:sqlite";
 import { env } from "./env";
-
-/**
- * Multi-tenant schema. Every machine belongs to exactly one user (its tenant),
- * and a remote session belongs to the machine's owner. Isolation is enforced in
- * the app: every query is scoped by user_id. A user's machines live in their own
- * MeshCentral device group (users.mesh_group_id), so a node's group tells us who
- * owns it during sync.
- */
-const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY,
-    email TEXT NOT NULL UNIQUE,
-    name TEXT,
-    password_hash TEXT NOT NULL,
-    mesh_group_id TEXT UNIQUE,
-    install_token TEXT NOT NULL UNIQUE,
-    email_verified INTEGER NOT NULL DEFAULT 0,
-    sessions_valid_from INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
-  ) STRICT;
-
-  CREATE TABLE IF NOT EXISTS invites (
-    code TEXT PRIMARY KEY,
-    created_at INTEGER NOT NULL,
-    used_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-    used_at INTEGER
-  ) STRICT;
-
-  CREATE TABLE IF NOT EXISTS machines (
-    id TEXT PRIMARY KEY,
-    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
-    hostname TEXT NOT NULL,
-    label TEXT,
-    operating_system TEXT,
-    status TEXT NOT NULL DEFAULT 'unknown' CHECK (status IN ('online','offline','unknown')),
-    enrollment TEXT NOT NULL DEFAULT 'pending' CHECK (enrollment IN ('pending','approved','revoked')),
-    last_seen INTEGER,
-    machine_type TEXT NOT NULL DEFAULT 'physical' CHECK (machine_type IN ('physical','vm')),
-    parent_machine_id TEXT REFERENCES machines(id) ON DELETE SET NULL,
-    meshcentral_device_id TEXT NOT NULL UNIQUE,
-    created_at INTEGER NOT NULL
-  ) STRICT;
-
-  CREATE TABLE IF NOT EXISTS remote_sessions (
-    id TEXT PRIMARY KEY,
-    machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
-    mesh_share_id TEXT NOT NULL,
-    started_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL,
-    ended_at INTEGER,
-    status TEXT NOT NULL CHECK (status IN ('active','ending','ended','expired'))
-  ) STRICT;
-
-  CREATE INDEX IF NOT EXISTS remote_sessions_open ON remote_sessions(status) WHERE ended_at IS NULL;
-`;
+import { SCHEMA } from "./schema";
 
 /** Adds a column to a table if an older database does not have it yet. */
 function addColumn(database: DatabaseSync, table: string, column: string, definition: string) {

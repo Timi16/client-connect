@@ -52,7 +52,8 @@ Section 11 lists what has been tested and what has not.
 - **Dashboard:** the signed-in user's own machines, grouped by connected and disconnected, with name, OS, status and last seen.
 - **Account:** change password, sign out everywhere, delete the account (which removes the tenant's machines and MeshCentral group).
 - **Activity:** the user's live sessions, with an end control, and their session history.
-- **Viewer:** the iframe, plus connect, end session and switch machine.
+- **Viewer:** the iframe, plus connect, end session, switch machine, and a local-only **Hide cursor** toggle for the operator's mouse over the remote screen.
+- **Camera:** an administrator-started webcam session; the device companion opens the capture page without a local approval prompt. Windows privacy and the camera indicator still apply. See `docs/camera-sharing.md`.
 - **Mesh client:** a single long-lived WebSocket, started with the server, shared across all tenants. It reconnects with backoff. While it is down, machines show as **unknown**, not offline.
 - **Live updates:** server-sent events from the app to the dashboard, per tenant.
 
@@ -68,6 +69,12 @@ The app must run as one process, because it holds the MeshCentral connection and
 | `POST /api/machines/:id/sessions` | Start a session, returns the iframe URL |
 | `POST /api/sessions/:id/ping` | Viewer is still open |
 | `DELETE /api/sessions/:id` | End the session |
+| `GET`, `POST /api/machines/:id/camera-sessions` | Read the open camera session, or start one (active at once) |
+| `GET`, `DELETE /api/camera-sessions/:id` | Camera status, or end it |
+| `POST /api/camera-sessions/:id/offer`, `GET .../signal` | WebRTC signalling for the viewer |
+| `POST /api/agent/register`, `GET /api/agent/camera/requests` | Camera companion registration and polling |
+| `POST /api/agent/camera/:id/{claim,end}` | Claim an administrator-started session and get its capture URL; device-authenticated |
+| `GET/DELETE /api/camera/capture/:token` | Device capture page; session token is its credential |
 | `POST /api/installer` | Build (if needed) and return this tenant's installer links |
 | `GET /api/activity` | The user's live sessions and history |
 | `POST /api/account/password` | Change password (re-issues the session) |
@@ -206,7 +213,33 @@ remote_sessions
   expires_at             integer not null
   ended_at               integer
   status                 text not null     -- active | ending | ended | expired
+
+camera_devices
+  machine_id             text primary key references machines(id) on delete cascade
+  secret_hash            text not null unique -- SHA-256 of the device-generated secret
+  created_at             integer not null
+  last_seen              integer
+
+camera_sessions
+  id                     text primary key
+  machine_id             text not null references machines(id) on delete cascade
+  user_id                text not null references users(id) on delete cascade
+  requested_by           text not null references users(id) on delete cascade
+  status                 text not null     -- pending | active | denied | ended | expired
+  capture_token_hash     text unique       -- SHA-256; the token is shown once to the device
+  created_at             integer not null
+  accepted_at            integer
+  ended_at               integer
+  expires_at             integer not null
+  last_seen              integer not null
+  offer_sdp              text
+  answer_sdp             text
+  offer_ice              text not null default '[]'
+  answer_ice             text not null default '[]'
+  end_reason             text
 ```
+
+Camera sessions are deliberately separate from `remote_sessions`: they use WebRTC signalling through the app, never a MeshCentral share link. An administrator starts a session directly and it is `active` at once; the device companion only claims it (binding `capture_token_hash`) before opening the capture page.
 
 Notes:
 
@@ -324,6 +357,7 @@ docker-compose.yml
 .env.example
 caddy/                        # one Caddyfile per mode
 branding/                     # drop-in logo.svg, applied by scripts/apply-branding.sh
+agent/                        # Windows camera companion, install/uninstall scripts
 installer/                    # per-tenant MSI: build.sh, server.py (builder service), WiX source
 meshcentral/
   config.template.json        # rendered to runtime/config.json by start.sh
@@ -336,6 +370,7 @@ app/                          # Next.js
   src/server/                 # mesh.ts (MeshCentral client), core.ts (tenant rules),
                               #   db.ts, users.ts, auth.ts, env.ts
 docs/architecture.md
+docs/camera-sharing.md
 ```
 
 ## 11. Milestones

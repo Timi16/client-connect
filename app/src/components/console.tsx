@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { LogOut, Plus } from "lucide-react";
 import { AddMachine, type Installers } from "@/components/add-machine";
+import { CameraView } from "@/components/camera-view";
 import { Logo } from "@/components/logo";
 import { MachineList } from "@/components/machine-list";
 import { MachineSettings } from "@/components/machine-settings";
@@ -21,6 +22,7 @@ export function Console({ initial, installers, ready = true }: { initial: Snapsh
   const [screen, setScreen] = useState<ScreenState>({ kind: "idle" });
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const [camera, setCamera] = useState<Machine | null>(null);
   const [notice, setNotice] = useState("");
   // Guards against a slow reply for a machine the operator has already left.
   const attempt = useRef(0);
@@ -138,6 +140,7 @@ export function Console({ initial, installers, ready = true }: { initial: Snapsh
             currentId={screenMachine}
             onConnect={connect}
             onEdit={(machine) => { setNotice(""); setEditing(machine.id); }}
+            onCamera={(machine) => { setNotice(""); setCamera(machine); }}
             onApprove={(machine) => change(`/api/machines/${machine.id}`, "PATCH", { enrollment: "approved" })}
             onReject={remove}
             onRestore={(machine) => change(`/api/machines/${machine.id}`, "PATCH", { enrollment: "pending" })}
@@ -151,6 +154,7 @@ export function Console({ initial, installers, ready = true }: { initial: Snapsh
       </div>
 
       <AddMachine open={adding} onOpenChange={setAdding} installers={installers} />
+      <CameraView machine={camera} open={!!camera} onOpenChange={(open) => { if (!open) setCamera(null); }} />
       {edited && (
         <MachineSettings key={edited.id} machine={edited} machines={machines} error={notice}
           onClose={() => { setNotice(""); setEditing(null); }}

@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test --experimental-transform-types src/lib/cursor.test.ts src/lib/camera.test.ts src/server/camera-store.test.ts ../agent/camera-agent.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

@@ -2,11 +2,34 @@ import "server-only";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { Enrollment, Installers, Machine, MachineType, SessionInfo, Snapshot, StartedSession } from "@/lib/types";
+import { CameraError, type CameraClaimResult, type CameraSessionInfo, type CameraSignal, type CameraStartInfo } from "@/lib/camera";
 import { UserError } from "./auth";
 import { setMeshGroup, type User } from "./users";
 import { db } from "./db";
 import { env } from "./env";
 import { MeshClient } from "./mesh";
+import {
+  cameraCaptureInfo,
+  cameraDeviceBySecret,
+  cameraForMachine,
+  cameraInfo,
+  cameraSignalForAdmin,
+  cameraSignalForCapture,
+  cameraStartRequests,
+  claimCameraSession,
+  closeCameraSessionsForMachine,
+  closeCameraSessionsForUser,
+  endCameraSessionAdmin,
+  endCameraSessionCapture,
+  endCameraSessionDevice,
+  heartbeatCapture,
+  registerCameraDevice,
+  requestCameraSession,
+  setCameraAnswer,
+  setCameraOffer,
+  sweepCameraSessions,
+  type CameraDevice,
+} from "./camera-store";
 
 type MachineRow = Machine & { meshcentral_device_id: string; user_id: string };
 interface SessionRow {
@@ -15,6 +38,8 @@ interface SessionRow {
 
 const PING_TIMEOUT = 2 * 60_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const isCameraError = (error: unknown): error is CameraError =>
+  error instanceof CameraError || (error instanceof Error && error.name === "CameraError");
 
 class Core extends EventEmitter {
   readonly mesh = new MeshClient();
@@ -41,9 +66,20 @@ class Core extends EventEmitter {
     this.mesh.start();
     setInterval(() => void this.sync(), 60_000);
     setInterval(() => void this.sweep(), 15_000);
+    setInterval(() => this.sweepCameras(), 5_000);
   }
 
   private changed() { this.emit("change"); }
+
+  /** Converts store-level authorization failures into API-safe user errors. */
+  private camera<T>(work: () => T): T {
+    try {
+      return work();
+    } catch (error) {
+      if (isCameraError(error)) throw new UserError(error.message, error.status);
+      throw error;
+    }
+  }
 
   // --- Tenants ---
 
@@ -191,6 +227,8 @@ class Core extends EventEmitter {
     const label = change.label === undefined ? row.label : change.label?.trim() || null;
     db().prepare("UPDATE machines SET label = ?, enrollment = ?, machine_type = ?, parent_machine_id = ? WHERE id = ?")
       .run(label, change.enrollment ?? row.enrollment, type, parent, id);
+    // Un-approving a machine must also stop a camera feed that is already running.
+    if (change.enrollment && change.enrollment !== "approved") closeCameraSessionsForMachine(db(), id);
     this.changed();
   }
 
@@ -198,6 +236,7 @@ class Core extends EventEmitter {
     const row = this.machine(userId, id);
     if (!this.mesh.connected) throw new UserError("Not connected to MeshCentral. Try again in a moment.", 503);
     db().prepare("UPDATE machines SET enrollment = 'revoked' WHERE id = ?").run(id);
+    closeCameraSessionsForMachine(db(), id);
     this.changed();
     for (const session of this.openSessions("s.machine_id = ?", id)) await this.endSession(session.id);
     this.removals.delete(row.meshcentral_device_id);
@@ -221,6 +260,100 @@ class Core extends EventEmitter {
     } catch (error) {
       // sync() finds the machine again and retries.
       console.error("Could not remove a revoked machine yet:", (error as Error).message);
+    }
+  }
+
+  // --- Camera sharing ---
+  //
+  // An administrator starts and ends a camera session directly. The session is
+  // active immediately; the device-authenticated calls below only claim it for
+  // one machine and carry the resulting media signalling.
+
+  cameraIceServers() { return env.cameraIceServers; }
+
+  cameraSession(userId: string, id: string): CameraSessionInfo {
+    return this.camera(() => cameraInfo(db(), userId, id));
+  }
+
+  cameraForMachine(userId: string, machineId: string): CameraSessionInfo | null {
+    return this.camera(() => cameraForMachine(db(), userId, machineId));
+  }
+
+  requestCamera(userId: string, machineId: string): CameraSessionInfo {
+    this.machine(userId, machineId); // tenant check before touching the store
+    if (!this.mesh.connected) throw new UserError("Not connected to MeshCentral. Try again in a moment.", 503);
+    const session = this.camera(() => requestCameraSession(db(), { userId, machineId }));
+    this.changed();
+    return session;
+  }
+
+  endCamera(userId: string, id: string): CameraSessionInfo {
+    const session = this.camera(() => endCameraSessionAdmin(db(), { userId, id }));
+    this.changed();
+    return session;
+  }
+
+  cameraOffer(userId: string, id: string, sdp: unknown, ice: unknown): CameraSessionInfo {
+    return this.camera(() => setCameraOffer(db(), { userId, id, sdp, ice }));
+  }
+
+  cameraSignal(userId: string, id: string): CameraSignal {
+    return this.camera(() => cameraSignalForAdmin(db(), { userId, id }));
+  }
+
+  /** Binds a device-generated secret to a machine already enrolled by MeshCentral. */
+  registerCameraDevice(userId: string, machineId: string, secret: string): CameraDevice {
+    return this.camera(() => registerCameraDevice(db(), { userId, machineId, secret }));
+  }
+
+  /** Authenticates a camera agent by the secret it generated on the device. */
+  cameraDevice(secret: string): CameraDevice {
+    return this.camera(() => cameraDeviceBySecret(db(), secret));
+  }
+
+  cameraStartRequests(device: CameraDevice): CameraStartInfo[] {
+    return this.camera(() => cameraStartRequests(db(), device));
+  }
+
+  claimCamera(device: CameraDevice, id: string): CameraClaimResult {
+    const result = this.camera(() => claimCameraSession(db(), { device, id }));
+    this.changed();
+    return result;
+  }
+
+  endCameraDevice(device: CameraDevice, id: string): CameraSessionInfo {
+    const session = this.camera(() => endCameraSessionDevice(db(), { device, id }));
+    this.changed();
+    return session;
+  }
+
+  cameraCapture(token: string): CameraSessionInfo {
+    return this.camera(() => cameraCaptureInfo(db(), token));
+  }
+
+  cameraCaptureSignal(token: string): CameraSignal {
+    return this.camera(() => cameraSignalForCapture(db(), token));
+  }
+
+  cameraAnswer(token: string, sdp: unknown, ice: unknown): CameraSessionInfo {
+    return this.camera(() => setCameraAnswer(db(), { token, sdp, ice }));
+  }
+
+  cameraHeartbeat(token: string): CameraSessionInfo {
+    return this.camera(() => heartbeatCapture(db(), token));
+  }
+
+  endCameraCapture(token: string): CameraSessionInfo {
+    const session = this.camera(() => endCameraSessionCapture(db(), { token }));
+    this.changed();
+    return session;
+  }
+
+  private sweepCameras() {
+    try {
+      if (sweepCameraSessions(db()) > 0) this.changed();
+    } catch (error) {
+      console.error("Could not sweep camera sessions:", (error as Error).message);
     }
   }
 
@@ -294,6 +427,7 @@ class Core extends EventEmitter {
 
   /** Deletes a tenant: ends sessions, removes their device group, and deletes the account (cascades machines). */
   async deleteTenant(user: User) {
+    closeCameraSessionsForUser(db(), user.id);
     for (const session of this.openSessions("m.user_id = ?", user.id)) await this.endSession(session.id);
     if (user.mesh_group_id && this.mesh.connected) {
       try { await this.mesh.deleteGroup(user.mesh_group_id); }

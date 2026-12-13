@@ -47,6 +47,12 @@ export function getUserByEmail(email: string): User | null {
   return (db().prepare(`SELECT ${PUBLIC} FROM users WHERE email = ?`).get(email.toLowerCase()) as User | undefined) ?? null;
 }
 
+/** Used by the camera agent to prove which tenant this computer belongs to. */
+export function getUserByInstallToken(token: string): User | null {
+  if (typeof token !== "string" || token.length < 8) return null;
+  return (db().prepare(`SELECT ${PUBLIC} FROM users WHERE install_token = ?`).get(token) as User | undefined) ?? null;
+}
+
 export function setMeshGroup(userId: string, meshGroupId: string) {
   db().prepare("UPDATE users SET mesh_group_id = ? WHERE id = ?").run(meshGroupId, userId);
 }

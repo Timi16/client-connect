@@ -30,6 +30,25 @@ export const env = {
     const value = Number(process.env.SESSION_MINUTES ?? 240);
     return Number.isInteger(value) && value > 0 ? Math.min(value, 480) : 240;
   },
+  /**
+   * Optional WebRTC ICE servers for camera media, as a JSON array. Empty by
+   * default: direct host candidates work on a LAN and need no third party. A
+   * deployment that must cross restrictive NATs should set a TURN server here.
+   */
+  get cameraIceServers(): { urls: string | string[]; username?: string; credential?: string }[] {
+    const raw = process.env.CAMERA_ICE_SERVERS;
+    if (!raw) return [];
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (!Array.isArray(value)) return [];
+      return value.filter((entry): entry is { urls: string | string[]; username?: string; credential?: string } =>
+        !!entry && typeof entry === "object" && "urls" in entry &&
+        (typeof (entry as { urls?: unknown }).urls === "string" || Array.isArray((entry as { urls?: unknown }).urls)));
+    } catch {
+      console.error("CAMERA_ICE_SERVERS is not valid JSON; using direct connections only.");
+      return [];
+    }
+  },
 };
 
 /** Fails at startup rather than leaving the dashboard running without a login. */

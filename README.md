@@ -49,6 +49,19 @@ uninstall it from Windows Settings > Apps at any time.
 built into the installer. In `lan` mode the address is this computer's network
 IP, and in `tunnel` mode it changes every time the tunnel restarts.
 
+## Camera sharing
+
+Click the camera button next to an approved, online machine to start its webcam.
+There is no approval prompt on the device: the companion opens the capture page
+and the camera turns on automatically. Windows camera privacy settings and the
+camera indicator still apply, and either side can stop instantly. The browser on
+the device may ask for camera permission the first time; that is browser/Windows
+security, not a Client Connect prompt.
+
+The small device companion is in `agent/`; see
+[docs/camera-sharing.md](docs/camera-sharing.md) for setup, the security model
+and the TURN limitation for networks that block direct WebRTC connections.
+
 ## Accounts
 
 - **Activity** shows your live sessions (with an End button) and your history.
