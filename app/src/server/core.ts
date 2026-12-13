@@ -3,11 +3,12 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { Enrollment, Machine, MachineType, Snapshot, StartedSession } from "@/lib/types";
 import { UserError } from "./auth";
+import { setMeshGroup, type User } from "./users";
 import { db } from "./db";
 import { env } from "./env";
 import { MeshClient } from "./mesh";
 
-type MachineRow = Machine & { meshcentral_device_id: string };
+type MachineRow = Machine & { meshcentral_device_id: string; user_id: string };
 interface SessionRow {
   id: string; machine_id: string; mesh_share_id: string; expires_at: number; status: string; device_id: string;
 }
@@ -21,13 +22,14 @@ class Core extends EventEmitter {
   /** The Windows session each remote session shows. Null is the console. */
   private screens = new Map<string, number | null>();
   private starting = new Set<string>();
+  private provisioning = new Map<string, Promise<string | null>>();
   private removals = new Map<string, { attempts: number; nextAt: number }>();
   private syncing = false;
   private syncAgain = false;
   private sweeping = false;
 
   start() {
-    this.setMaxListeners(100);
+    this.setMaxListeners(1000);
     db().exec("UPDATE machines SET status = 'unknown'");
     this.mesh.on("up", () => void this.sync());
     this.mesh.on("devices", () => void this.sync());
@@ -42,6 +44,33 @@ class Core extends EventEmitter {
   }
 
   private changed() { this.emit("change"); }
+
+  // --- Tenants ---
+
+  /**
+   * Makes sure the user has their own MeshCentral device group, creating it on
+   * first use. Returns the group id, or null if MeshCentral is briefly unreachable
+   * (the caller shows a "still setting up" state and the user retries).
+   */
+  async ensureTenant(user: User): Promise<string | null> {
+    if (user.mesh_group_id) return user.mesh_group_id;
+    if (!this.mesh.connected) return null;
+    let pending = this.provisioning.get(user.id);
+    if (!pending) {
+      pending = (async () => {
+        const groupId = await this.mesh.createGroup(`Client Connect — ${user.id}`);
+        setMeshGroup(user.id, groupId);
+        await this.sync();
+        return groupId;
+      })();
+      this.provisioning.set(user.id, pending);
+      pending.finally(() => this.provisioning.delete(user.id));
+    }
+    try { return await pending; } catch (error) {
+      console.error("Could not create a device group:", (error as Error).message);
+      return null;
+    }
+  }
 
   // --- Machines ---
 
@@ -64,18 +93,26 @@ class Core extends EventEmitter {
 
   private store(nodes: Awaited<ReturnType<MeshClient["nodes"]>>) {
     const now = Date.now();
+    // Map each device group to the user who owns it. Nodes in unowned groups are ignored.
+    const owners = new Map<string, string>();
+    for (const row of db().prepare("SELECT id, mesh_group_id FROM users WHERE mesh_group_id IS NOT NULL").all() as unknown as { id: string; mesh_group_id: string }[]) {
+      owners.set(row.mesh_group_id, row.id);
+    }
     const save = db().prepare(`
-      INSERT INTO machines (id, hostname, operating_system, status, last_seen, meshcentral_device_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO machines (id, user_id, hostname, operating_system, status, last_seen, meshcentral_device_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (meshcentral_device_id) DO UPDATE SET
+        user_id = excluded.user_id,
         hostname = excluded.hostname,
         operating_system = coalesce(excluded.operating_system, operating_system),
         status = excluded.status,
         last_seen = coalesce(excluded.last_seen, last_seen)`);
     const seen = new Set<string>();
     for (const node of nodes) {
+      const userId = owners.get(node.meshid);
+      if (!userId) continue; // not one of our tenants' groups
       const online = ((node.conn ?? 0) & 1) !== 0;
-      save.run(randomUUID(), node.name, node.osdesc ?? null, online ? "online" : "offline", online ? now : null, node._id, now);
+      save.run(randomUUID(), userId, node.name, node.osdesc ?? null, online ? "online" : "offline", online ? now : null, node._id, now);
       seen.add(node._id);
     }
     const rows = db().prepare("SELECT * FROM machines").all() as unknown as MachineRow[];
@@ -90,27 +127,28 @@ class Core extends EventEmitter {
     this.changed();
   }
 
-  snapshot(): Snapshot {
+  snapshot(userId: string): Snapshot {
     const machines = db().prepare(`
       SELECT id, hostname, label, operating_system, status, enrollment, last_seen, machine_type, parent_machine_id, created_at
-      FROM machines ORDER BY coalesce(label, hostname) COLLATE NOCASE, created_at`).all() as unknown as Machine[];
+      FROM machines WHERE user_id = ? ORDER BY coalesce(label, hostname) COLLATE NOCASE, created_at`).all(userId) as unknown as Machine[];
     return { connected: this.mesh.connected, machines: machines.map((machine) => ({ ...machine })) };
   }
 
-  private machine(id: string): MachineRow {
-    const row = db().prepare("SELECT * FROM machines WHERE id = ?").get(id) as unknown as MachineRow | undefined;
+  /** Loads a machine and checks it belongs to this user. */
+  private machine(userId: string, id: string): MachineRow {
+    const row = db().prepare("SELECT * FROM machines WHERE id = ? AND user_id = ?").get(id, userId) as unknown as MachineRow | undefined;
     if (!row) throw new UserError("That machine no longer exists.", 404);
     return row;
   }
 
-  updateMachine(id: string, change: { label?: string | null; enrollment?: Enrollment; machine_type?: MachineType; parent_machine_id?: string | null }) {
-    const row = this.machine(id);
+  updateMachine(userId: string, id: string, change: { label?: string | null; enrollment?: Enrollment; machine_type?: MachineType; parent_machine_id?: string | null }) {
+    const row = this.machine(userId, id);
     const type = change.machine_type ?? row.machine_type;
     let parent = change.parent_machine_id === undefined ? row.parent_machine_id : change.parent_machine_id;
     if (type === "physical") parent = null;
     if (parent) {
       if (parent === id) throw new UserError("A machine cannot be its own host.");
-      if (this.machine(parent).machine_type !== "physical") throw new UserError("The host must be a physical machine.");
+      if (this.machine(userId, parent).machine_type !== "physical") throw new UserError("The host must be a physical machine.");
     }
     if (type === "vm" && db().prepare("SELECT 1 FROM machines WHERE parent_machine_id = ?").get(id)) {
       throw new UserError("This machine hosts other VMs. Move them to another host first.");
@@ -122,8 +160,8 @@ class Core extends EventEmitter {
     this.changed();
   }
 
-  async revoke(id: string) {
-    const row = this.machine(id);
+  async revoke(userId: string, id: string) {
+    const row = this.machine(userId, id);
     if (!this.mesh.connected) throw new UserError("Not connected to MeshCentral. Try again in a moment.", 503);
     db().prepare("UPDATE machines SET enrollment = 'revoked' WHERE id = ?").run(id);
     this.changed();
@@ -160,8 +198,8 @@ class Core extends EventEmitter {
       JOIN machines m ON m.id = s.machine_id WHERE s.ended_at IS NULL AND ${where}`).all(...params) as unknown as SessionRow[];
   }
 
-  async startSession(machineId: string): Promise<StartedSession> {
-    const row = this.machine(machineId);
+  async startSession(userId: string, machineId: string): Promise<StartedSession> {
+    const row = this.machine(userId, machineId);
     if (row.enrollment !== "approved") throw new UserError("Approve this machine before connecting to it.", 403);
     if (!this.mesh.connected) throw new UserError("Not connected to MeshCentral. Try again in a moment.", 503);
     if (row.status !== "online") throw new UserError("This machine is offline.", 409);
@@ -181,7 +219,7 @@ class Core extends EventEmitter {
       this.pings.set(id, now);
       this.screens.set(id, screen ?? null);
       // The machine may have been revoked while MeshCentral was answering.
-      if (this.machine(machineId).enrollment !== "approved") {
+      if (this.machine(userId, machineId).enrollment !== "approved") {
         await this.endSession(id);
         throw new UserError("This machine was just removed.", 403);
       }
@@ -193,19 +231,25 @@ class Core extends EventEmitter {
   }
 
   /** Keeps a session open, and says which Windows session to show now that people may have signed in or out. */
-  async ping(id: string): Promise<{ screen: number | null }> {
-    const [session] = this.openSessions("s.id = ? AND s.status = 'active'", id);
+  async ping(userId: string, id: string): Promise<{ screen: number | null }> {
+    const [session] = this.openSessions("s.id = ? AND s.status = 'active' AND m.user_id = ?", id, userId);
     if (!session) throw new UserError("This session has ended.", 410);
     this.pings.set(id, Date.now());
     const current = this.screens.get(id) ?? null;
-    if (!this.machine(session.machine_id).operating_system?.includes("Windows")) return { screen: current };
+    if (!this.machine(userId, session.machine_id).operating_system?.includes("Windows")) return { screen: current };
     const screen = await this.mesh.activeSession(session.device_id, current);
     if (screen === undefined) return { screen: current }; // no answer: stay where we are
     if (this.pings.has(id)) this.screens.set(id, screen);
     return { screen };
   }
 
-  async endSession(id: string, final: "ended" | "expired" = "ended") {
+  /** Ends a session the user owns. Returns quietly if it is already gone. */
+  async endSessionFor(userId: string, id: string) {
+    const [session] = this.openSessions("s.id = ? AND m.user_id = ?", id, userId);
+    if (session) await this.endSession(id);
+  }
+
+  private async endSession(id: string, final: "ended" | "expired" = "ended") {
     const [session] = this.openSessions("s.id = ?", id);
     if (!session) return;
     db().prepare("UPDATE remote_sessions SET status = 'ending' WHERE id = ?").run(id);

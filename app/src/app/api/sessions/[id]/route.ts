@@ -1,7 +1,7 @@
-import { operatorRoute } from "@/server/auth";
+import { userRoute } from "@/server/auth";
 import { core } from "@/server/core";
 
-export const DELETE = operatorRoute<RouteContext<"/api/sessions/[id]">>(async (_request, { params }) => {
-  await core().endSession((await params).id);
+export const DELETE = userRoute<RouteContext<"/api/sessions/[id]">>(async (_request, { params }, user) => {
+  await core().endSessionFor(user.id, (await params).id);
   return Response.json({ ok: true });
 });

@@ -17,10 +17,10 @@ export const env = {
   get viewerUrl() { return required("VIEWER_URL"); },
   get appUrl() { return required("APP_URL"); },
   get databasePath() { return required("DATABASE_PATH"); },
-  get passwordHash() {
-    const value = required("OPERATOR_PASSWORD_HASH");
-    if (!/^[0-9a-f]{32}:[0-9a-f]{64}$/.test(value)) throw new Error("OPERATOR_PASSWORD_HASH is not valid.");
-    return value;
+  /** How new accounts are created: open | invite | email (verify) | closed. */
+  get signupMode(): "open" | "invite" | "email" | "closed" {
+    const value = (process.env.SIGNUP_MODE ?? "invite").toLowerCase();
+    return value === "open" || value === "email" || value === "closed" ? value : "invite";
   },
   get sessionSecret() {
     const value = required("SESSION_SECRET");

@@ -1,13 +1,13 @@
-import { allowLoginAttempt, checkPassword, signIn } from "@/server/auth";
+import { allowAttempt, signIn } from "@/server/auth";
+import { authenticate } from "@/server/users";
 
 export async function POST(request: Request) {
-  if (!(await allowLoginAttempt())) {
+  if (!(await allowAttempt())) {
     return Response.json({ error: "Too many attempts. Wait 10 minutes and try again." }, { status: 429 });
   }
   const body = await request.json().catch(() => null);
-  if (typeof body?.password !== "string" || body.password.length > 256 || !checkPassword(body.password)) {
-    return Response.json({ error: "That password is not correct." }, { status: 401 });
-  }
-  await signIn();
+  const user = authenticate(body?.email, body?.password);
+  if (!user) return Response.json({ error: "That email or password is not correct." }, { status: 401 });
+  await signIn(user.id);
   return Response.json({ ok: true });
 }

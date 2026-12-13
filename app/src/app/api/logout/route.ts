@@ -1,6 +1,6 @@
-import { operatorRoute, signOut } from "@/server/auth";
+import { signOut, userRoute } from "@/server/auth";
 
-export const POST = operatorRoute(async () => {
+export const POST = userRoute(async () => {
   await signOut();
   return Response.json({ ok: true });
 });

@@ -13,7 +13,7 @@ import type { Machine, Snapshot, StartedSession } from "@/lib/types";
 // Also how quickly the view follows somebody signing in or out.
 const PING_EVERY = 5_000;
 
-export function Console({ initial, installers }: { initial: Snapshot; installers: Installers }) {
+export function Console({ initial, installers, ready = true }: { initial: Snapshot; installers: Installers; ready?: boolean }) {
   const [snapshot, setSnapshot] = useState(initial);
   const [streamLost, setStreamLost] = useState(false);
   const [screen, setScreen] = useState<ScreenState>({ kind: "idle" });
@@ -110,8 +110,13 @@ export function Console({ initial, installers }: { initial: Snapshot; installers
             {streamLost ? "Lost contact with Client Connect. Retrying…" : "MeshCentral is not responding. Machine status is unknown."}
           </p>
         )}
+        {!ready && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <span className="lamp" data-state="unknown" />Setting up your account… refresh in a moment.
+          </p>
+        )}
         <div className="ml-auto flex gap-2">
-          <Button onClick={() => setAdding(true)}><Plus aria-hidden />Add machine</Button>
+          <Button onClick={() => setAdding(true)} disabled={!ready}><Plus aria-hidden />Add machine</Button>
           <Button variant="ghost" size="icon" aria-label="Sign out" title="Sign out"
             onClick={async () => { await release(); await api("POST", "/api/logout").catch(() => {}); window.location.assign("/login"); }}>
             <LogOut aria-hidden />

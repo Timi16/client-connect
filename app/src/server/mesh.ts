@@ -6,6 +6,8 @@ import { env } from "./env";
 
 export interface MeshNode {
   _id: string;
+  /** The device group (tenant) this node belongs to. */
+  meshid: string;
   name: string;
   osdesc?: string;
   /** Bit field. 1 means the agent is connected. */
@@ -121,10 +123,22 @@ export class MeshClient extends EventEmitter {
     });
   }
 
+  /** Every node across every tenant group, each tagged with its group id. */
   async nodes(): Promise<MeshNode[]> {
-    const reply = await this.request({ action: "nodes", meshid: env.meshGroupId });
+    const reply = await this.request({ action: "nodes" });
     if (!reply.nodes) throw new Error(`MeshCentral could not list machines: ${reply.result}`);
-    return Object.values(reply.nodes as Record<string, MeshNode[]>).flat();
+    const byGroup = reply.nodes as Record<string, MeshNode[]>;
+    return Object.entries(byGroup).flatMap(([meshid, nodes]) =>
+      nodes.map((node) => ({ ...node, meshid: node.meshid ?? meshid })));
+  }
+
+  /** Creates a device group (one tenant's machines) and returns its mesh id. */
+  async createGroup(name: string): Promise<string> {
+    const reply = await this.request({ action: "createmesh", meshname: name, meshtype: 2 });
+    if (reply.result !== "ok" || typeof reply.meshid !== "string") {
+      throw new Error(`MeshCentral could not create the device group: ${reply.result}`);
+    }
+    return reply.meshid;
   }
 
   /** Asks a Windows machine who is signed in. Undefined means it did not answer. */

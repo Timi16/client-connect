@@ -1,9 +1,10 @@
 import "server-only";
-import { createHmac, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { env } from "./env";
+import { getUser, type User } from "./users";
 
-const COOKIE = "cc_operator";
+const COOKIE = "cc_session";
 const LIFETIME_MS = 12 * 60 * 60 * 1000;
 
 const sign = (value: string) => createHmac("sha256", env.sessionSecret).update(value).digest("hex");
@@ -13,22 +14,27 @@ function same(a: string, b: string) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export async function isOperator(): Promise<boolean> {
+/** The signed-in user's id, or null. Verifies the cookie signature and expiry. */
+export async function currentUserId(): Promise<string | null> {
   const value = (await cookies()).get(COOKIE)?.value;
-  if (!value) return false;
-  const [expires, signature] = value.split(".");
-  if (!expires || !signature || !same(signature, sign(expires))) return false;
-  return Number(expires) > Date.now();
+  if (!value) return null;
+  const [userId, expires, signature] = value.split(".");
+  if (!userId || !expires || !signature) return null;
+  if (!same(signature, sign(`${userId}.${expires}`))) return null;
+  if (Number(expires) <= Date.now()) return null;
+  return userId;
 }
 
-export function checkPassword(password: string): boolean {
-  const [salt, hash] = env.passwordHash.split(":");
-  return same(scryptSync(password, Buffer.from(salt, "hex"), 32).toString("hex"), hash);
+/** The signed-in user row, or null (also null if the account was since deleted). */
+export async function currentUser(): Promise<User | null> {
+  const id = await currentUserId();
+  return id ? getUser(id) : null;
 }
 
-export async function signIn() {
+export async function signIn(userId: string) {
   const expires = String(Date.now() + LIFETIME_MS);
-  (await cookies()).set(COOKIE, `${expires}.${sign(expires)}`, {
+  const value = `${userId}.${expires}.${sign(`${userId}.${expires}`)}`;
+  (await cookies()).set(COOKIE, value, {
     httpOnly: true,
     sameSite: "strict",
     secure: env.appUrl.startsWith("https:"),
@@ -41,12 +47,12 @@ export async function signOut() {
   (await cookies()).delete(COOKIE);
 }
 
-// Login throttling, per client address. Caddy appends the real address last.
+// Login/sign-up throttling, per client address. Caddy appends the real address last.
 const attempts = new Map<string, { count: number; resetAt: number }>();
 const MAX_ATTEMPTS = 8;
 const WINDOW_MS = 10 * 60 * 1000;
 
-export async function allowLoginAttempt(): Promise<boolean> {
+export async function allowAttempt(): Promise<boolean> {
   const address = (await headers()).get("x-forwarded-for")?.split(",").at(-1)?.trim() || "local";
   const now = Date.now();
   for (const [key, entry] of attempts) if (entry.resetAt <= now) attempts.delete(key);
@@ -56,9 +62,7 @@ export async function allowLoginAttempt(): Promise<boolean> {
   return entry.count <= MAX_ATTEMPTS;
 }
 
-type Handler<C> = (request: Request, context: C) => Promise<Response> | Response;
-
-/** An error whose message is safe and useful to show to the operator. */
+/** An error whose message is safe and useful to show to the user. */
 export class UserError extends Error {
   // Checked by name, not instanceof: Next.js bundles this module separately for
   // instrumentation and for routes, so the same class can exist twice.
@@ -67,12 +71,15 @@ export class UserError extends Error {
 }
 const isUserError = (error: unknown): error is UserError => error instanceof Error && error.name === "UserError";
 
-/** Wraps an API route: operator only, and errors become readable JSON. */
-export function operatorRoute<C = unknown>(handler: Handler<C>): Handler<C> {
+type Handler<C> = (request: Request, context: C, user: User) => Promise<Response> | Response;
+
+/** Wraps an API route: signed-in users only, with the user injected, and errors become readable JSON. */
+export function userRoute<C = unknown>(handler: Handler<C>): (request: Request, context: C) => Promise<Response> {
   return async (request, context) => {
-    if (!(await isOperator())) return Response.json({ error: "Please sign in again." }, { status: 401 });
+    const user = await currentUser();
+    if (!user) return Response.json({ error: "Please sign in again." }, { status: 401 });
     try {
-      return await handler(request, context);
+      return await handler(request, context, user);
     } catch (error) {
       if (isUserError(error)) return Response.json({ error: error.message }, { status: error.status });
       console.error(error);

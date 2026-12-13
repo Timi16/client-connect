@@ -1,6 +1,6 @@
-import { operatorRoute } from "@/server/auth";
+import { userRoute } from "@/server/auth";
 import { core } from "@/server/core";
 
-export const POST = operatorRoute<RouteContext<"/api/sessions/[id]/ping">>(async (_request, { params }) => {
-  return Response.json(await core().ping((await params).id));
+export const POST = userRoute<RouteContext<"/api/sessions/[id]/ping">>(async (_request, { params }, user) => {
+  return Response.json(await core().ping(user.id, (await params).id));
 });
