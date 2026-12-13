@@ -43,8 +43,6 @@ const SCHEMA = `
     created_at INTEGER NOT NULL
   ) STRICT;
 
-  CREATE INDEX IF NOT EXISTS machines_by_user ON machines(user_id);
-
   CREATE TABLE IF NOT EXISTS remote_sessions (
     id TEXT PRIMARY KEY,
     machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
@@ -68,8 +66,10 @@ function addColumn(database: DatabaseSync, table: string, column: string, defini
 
 function migrate(database: DatabaseSync) {
   database.exec(SCHEMA);
-  // Upgrade a single-tenant database created before accounts existed.
+  // Upgrade a single-tenant database created before accounts existed: the column
+  // must exist before the index that uses it, hence after SCHEMA rather than in it.
   addColumn(database, "machines", "user_id", "TEXT REFERENCES users(id) ON DELETE CASCADE");
+  database.exec("CREATE INDEX IF NOT EXISTS machines_by_user ON machines(user_id)");
 }
 
 const store = globalThis as unknown as { __ccDb?: DatabaseSync };

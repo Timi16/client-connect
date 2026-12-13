@@ -39,7 +39,7 @@ services:
       INSTALL_TOKEN: ${INSTALL_TOKEN:?run scripts/start.sh}
       VIEWER_URL: ${VIEWER_URL:?run scripts/start.sh}
       APP_URL: ${APP_URL:?run scripts/start.sh}
-      OPERATOR_PASSWORD_HASH: ${OPERATOR_PASSWORD_HASH:?run scripts/start.sh}
+      SIGNUP_MODE: ${SIGNUP_MODE:-invite}
       SESSION_SECRET: ${SESSION_SECRET:?run scripts/start.sh}
       SESSION_MINUTES: ${SESSION_MINUTES:-240}
       DATABASE_PATH: /data/client-connect.db
