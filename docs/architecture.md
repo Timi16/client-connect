@@ -1,8 +1,8 @@
 # Client Connect: Architecture and Build Plan
 
-Status: first version built and tested with Linux test machines. **Not yet tested on Windows.** Last updated 2026-12-12.
+Status: first version built and tested with Linux test machines. **Not yet tested on Windows.** Last updated 2026-12-13.
 
-Client Connect lets one operator see and control authorised remote computers from one dashboard. It is a thin app on top of MeshCentral, which does all the remote-access work.
+Client Connect lets anyone sign up, enroll their own remote computers, and see and control them from one dashboard. Each account is a tenant: it sees only its own machines. It is a thin app on top of MeshCentral, which does all the remote-access work.
 
 Section 11 lists what has been tested and what has not.
 
@@ -14,16 +14,17 @@ Section 11 lists what has been tested and what has not.
 | Viewer embedding | Per-session **device share link** in an iframe | Limited to one machine, desktop only, with an expiry. See section 4 |
 | Backend | Next.js route handlers, no separate API service | One app, one container, one process |
 | MeshCentral integration | One server-side WebSocket to `control.ashx` | Gives the device list, live online/offline events and session commands on one connection |
-| App database | SQLite, using Node's built-in driver | Two tables do not need an ORM or a native package |
-| Operator access | One password, stored as a hash in the environment | Not a user system, but the dashboard must never be open |
-| Installer | MSI from WiX source, wrapping MeshCentral's own agent installer | The agent already handles its service, updates and removal |
+| App database | SQLite, using Node's built-in driver | A handful of tables do not need an ORM or a native package |
+| Tenancy | Every account is its own tenant, with its own MeshCentral device group | One service account, app-layer isolation by `user_id`, no per-tenant MeshCentral account |
+| User access | Self sign-up with email and password, gated by `SIGNUP_MODE` | Users open their own accounts and manage only their own machines |
+| Installer | Per-tenant MSI from WiX source, wrapping MeshCentral's own agent installer | The agent already handles its service, updates and removal; each MSI is bound to one tenant's group |
 
-**Out of scope:** user registration, customer accounts, organisations, multi-tenancy, teams, RBAC, billing, Redis, PostgreSQL, monitoring stacks, Kubernetes, email, microservices, hypervisor control and VM provisioning.
+**Out of scope:** roles, admin tiers and RBAC (every account is an equal tenant over its own machines, nothing more), organisations and teams, billing (the operator covers all costs; the app is free for users), Redis, PostgreSQL, monitoring stacks, Kubernetes, microservices, hypervisor control and VM provisioning.
 
 ## 2. System overview
 
 ```
- Operator browser
+ User browser (one tenant)
    |                                |
    | dashboard                      | iframe: live desktop
    v                                v
@@ -40,38 +41,50 @@ Section 11 lists what has been tested and what has not.
 
 - Agents connect **out** to MeshCentral on port 443. Remote machines need no open ports.
 - Desktop video and input go directly between the browser and MeshCentral. They never pass through the Next.js app.
-- MeshCentral owns connectivity and identity. Client Connect owns the display name, approval state, host/VM relationships and session history.
+- MeshCentral owns connectivity and identity. Client Connect owns accounts, the mapping of each machine to its owner, display names, approval state, host/VM relationships and session history.
+- Each account has its own MeshCentral device group. A node's group tells the app which tenant owns it, and every database query is scoped to the signed-in user.
 
 ## 3. Components
 
 ### Client Connect (Next.js)
 
-- **Dashboard:** machines grouped by connected and disconnected, with name, OS, status and last seen.
+- **Sign-up and login:** anyone can create an account, subject to `SIGNUP_MODE`. On first use the app provisions the tenant's MeshCentral device group.
+- **Dashboard:** the signed-in user's own machines, grouped by connected and disconnected, with name, OS, status and last seen.
+- **Account:** change password, sign out everywhere, delete the account (which removes the tenant's machines and MeshCentral group).
+- **Activity:** the user's live sessions, with an end control, and their session history.
 - **Viewer:** the iframe, plus connect, end session and switch machine.
-- **Mesh client:** a single long-lived WebSocket, started with the server. It reconnects with backoff. While it is down, machines show as **unknown**, not offline.
-- **Live updates:** server-sent events from the app to the dashboard.
+- **Mesh client:** a single long-lived WebSocket, started with the server, shared across all tenants. It reconnects with backoff. While it is down, machines show as **unknown**, not offline.
+- **Live updates:** server-sent events from the app to the dashboard, per tenant.
 
-The app must run as one process, because it holds the MeshCentral connection and writes to SQLite.
+The app must run as one process, because it holds the MeshCentral connection and writes to SQLite. Every API route authenticates the session cookie, loads the user, and scopes its work to that user; a request for another tenant's machine is treated as not found.
 
 | Route | Purpose |
 |---|---|
-| `POST /api/login`, `POST /api/logout` | Operator password gate |
-| `GET /api/machines` | Machine list |
-| `PATCH /api/machines/:id` | Rename, approve, set type or parent |
-| `DELETE /api/machines/:id` | Revoke the machine |
+| `POST /api/signup` | Create an account (honours `SIGNUP_MODE`), then sign in |
+| `POST /api/login`, `POST /api/logout` | Email + password gate |
+| `GET /api/machines` | The user's machine list |
+| `PATCH /api/machines/:id` | Rename, approve, set type or parent (own machine only) |
+| `DELETE /api/machines/:id` | Revoke the machine (own machine only) |
 | `POST /api/machines/:id/sessions` | Start a session, returns the iframe URL |
 | `POST /api/sessions/:id/ping` | Viewer is still open |
 | `DELETE /api/sessions/:id` | End the session |
-| `GET /api/events` | Live status stream |
+| `POST /api/installer` | Build (if needed) and return this tenant's installer links |
+| `GET /api/activity` | The user's live sessions and history |
+| `POST /api/account/password` | Change password (re-issues the session) |
+| `POST /api/account/logout-all` | Revoke every session for the account |
+| `DELETE /api/account` | Delete the account, its machines and its MeshCentral group |
+| `GET /api/events` | Live status stream, scoped to the user |
 
 ### MeshCentral
 
-There is one device group, `Client Connect`, and two accounts:
+There is one MeshCentral account for the backend, plus a device group per tenant:
 
 | Account | Used by | Access |
 |---|---|---|
 | `admin` | The operator, for setup and emergencies | Full, with two-factor login |
-| `cc-service` | The Client Connect backend | That one device group only, not a site admin |
+| `cc-service` | The Client Connect backend | Creates, uses and deletes tenant device groups; not a site admin |
+
+Each tenant has its own device group, created with `createmesh` when the account first signs in and removed with `deletemesh` when the account is deleted. `cc-service` owns every tenant group it creates, so it holds the same rights on each. A node's group identifies its owner during sync; the app never relies on MeshCentral for tenant isolation, only for connectivity.
 
 `cc-service` gets these device group rights, total `558604`:
 
@@ -137,7 +150,7 @@ The viewer connects once and does not retry by itself. The dashboard reopens the
 
 **Starting a session**
 
-1. The operator clicks a machine. The app checks the operator login, and that the machine is approved and online.
+1. The user clicks a machine. The app checks the session, that the machine belongs to this user, and that it is approved and online.
 2. The app sends `createDeviceShareLink` with desktop only, an expiry, and the consent flags.
 3. The app stores the session and returns the share URL.
 4. The browser loads the URL in the iframe. The session is silent: the consent flags are 0, so the remote user sees no notification and no privacy bar. The owner agreed to this at install.
@@ -153,10 +166,28 @@ Only one session per machine is allowed at a time. Share URLs grant access to an
 ## 5. Data model
 
 ```
+users
+  id                     text primary key
+  email                  text not null unique
+  name                   text
+  password_hash          text not null     -- scrypt, stored as salt:hash hex
+  mesh_group_id          text unique       -- this tenant's MeshCentral device group
+  install_token          text unique       -- path segment for this tenant's installer
+  email_verified         integer not null  -- 0 | 1
+  sessions_valid_from    integer not null  -- cookies issued before this are rejected
+  created_at             integer not null
+
+invites
+  code                   text primary key
+  created_at             integer not null
+  used_by                text references users(id)
+  used_at                integer
+
 machines
   id                     text primary key
+  user_id                text not null references users(id) on delete cascade
   hostname               text not null
-  label                  text              -- name chosen by the operator
+  label                  text              -- name chosen by the owner
   operating_system       text
   status                 text not null     -- online | offline | unknown
   enrollment             text not null     -- pending | approved | revoked
@@ -165,6 +196,7 @@ machines
   parent_machine_id      text references machines(id)
   meshcentral_device_id  text not null unique
   created_at             integer not null
+  -- index machines_by_user on (user_id)
 
 remote_sessions
   id                     text primary key
@@ -176,12 +208,14 @@ remote_sessions
   status                 text not null     -- active | ending | ended | expired
 ```
 
-Four columns go beyond the original spec:
+Notes:
 
-- `label` keeps the operator's name for a machine separate from its Windows name.
-- `enrollment` supports approval and revocation.
-- `mesh_share_id` is required to end a session.
-- `expires_at` lets the app clean up after a restart.
+- `users` is the tenant table. `mesh_group_id` and `install_token` are filled lazily, the first time the account is used, so a half-provisioned account can finish setup on its next request.
+- `sessions_valid_from` is how a password change or "sign out everywhere" revokes old cookies: any cookie issued before this timestamp is refused.
+- `invites` backs `SIGNUP_MODE=invite`. A code is consumed (its `used_by`/`used_at` set) as part of sign-up, inside the same transaction that creates the account.
+- `machines.user_id` is the isolation boundary. Deleting a user cascades to their machines. The `machines_by_user` index is created after the column is added, never in the base schema, because the table predates the column on an upgrade.
+- `label` keeps the owner's name for a machine separate from its Windows name.
+- `enrollment` supports approval and revocation; `mesh_share_id` is required to end a session; `expires_at` lets the app clean up after a restart.
 
 A session stays `ending` until MeshCentral confirms the link is gone, and the app keeps retrying until then.
 
@@ -195,12 +229,12 @@ Rules:
 
 **Enrollment**
 
-1. The operator sends the MSI to the machine's owner.
+1. The user downloads their own installer from **Add machine** (the app builds it on demand, bound to their device group) and runs it on the machine, or sends it to that machine's owner.
 2. The owner opens it and clicks **Install** under the remote-access disclosure.
-3. The agent connects and the machine appears as **pending**.
-4. The operator approves it. Sessions are refused until then.
+3. The agent connects into the tenant's group, and the machine appears as **pending** on that account's dashboard.
+4. The account owner approves it. Sessions are refused until then.
 
-The MSI contains the device group ID, so anyone who has the file can enroll a machine. That cannot give them access to other machines, but it is why the approval step exists.
+Each tenant's MSI contains that tenant's device group ID, so a machine enrolled with it lands in that tenant's group and nowhere else. Anyone who has a given file can enroll a machine into that one group, which is why the approval step exists; it can never reach another tenant's machines.
 
 **Revocation**
 
@@ -213,7 +247,7 @@ An offline machine cannot receive the uninstall command. If it reconnects later,
 
 ## 7. Windows installer
 
-`scripts/start.sh` builds `ClientConnect.msi` for the current server address and publishes it at `https://<mesh host>/get/<token>/ClientConnect.msi`. **Add machine** shows that link. The source is in `installer/`.
+Installers are built **per tenant, on demand**. A long-running builder service (in `installer/`, `server.py` on an internal port) accepts `POST /build {meshid, token}`, runs `build.sh`, and writes `ClientConnect.msi` under that tenant's token. The result is cached per tenant (a `.stamp` records the group and host, so it only rebuilds when either changes) and served at `https://<mesh host>/get/<token>/ClientConnect.msi`. When a user opens **Add machine**, the app calls `POST /api/installer`, which asks the builder to prepare the file and then shows that tenant's link. The source is in `installer/`.
 
 **For the computer's owner:** open the file, click **Install**, choose **Yes** when Windows asks. The one window says what the software does. It closes by itself when the agent is running.
 
@@ -244,13 +278,15 @@ An offline machine cannot receive the uninstall command. If it reconnects later,
 
 This app can control other people's computers, so these rules apply from the first public deployment:
 
-- The dashboard refuses to start without an operator password hash. Login attempts are rate limited.
-- The operator session is a signed, HTTP-only, SameSite cookie. Every API route checks it.
-- Only Caddy publishes ports. The app and MeshCentral stay on the internal Docker network.
-- MeshCentral's own login page is also public, so new accounts are off and `admin` uses two-factor login.
+- Passwords are stored as scrypt hashes (`salt:hash` hex), compared with a constant-time check. The app refuses to start without a `SESSION_SECRET`. Login and sign-up attempts are rate limited.
+- The session is a signed, HTTP-only, SameSite=strict cookie carrying the user id and an expiry; the signature is HMAC-SHA256 over the id and timestamps. Every API route verifies it, loads the user, and rejects a cookie issued before the user's `sessions_valid_from` (so a password change or "sign out everywhere" is immediate).
+- **Tenant isolation is enforced in the app, not in MeshCentral.** Every query is scoped by `user_id`, and a request for a machine or session the user does not own returns not-found. One compromised or buggy query must never cross tenants.
+- Sign-up is gated by `SIGNUP_MODE` (`open`, `invite`, `email`, `closed`; default `invite`), so a public deployment is not open to the world by accident. Invite codes are single-use.
+- Only Caddy publishes ports. The app, the installer builder and MeshCentral stay on the internal Docker network.
+- MeshCentral's own login page is also public, so its own new accounts are off and `admin` uses two-factor login. Client Connect runs its own user system; it does not create a MeshCentral account per tenant.
 - `cc-service` credentials stay on the server. They are never sent to the browser.
 - Only `connect.example.com` can embed MeshCentral pages.
-- Sessions are silent: no notification and no privacy bar, so the operator can work on an unattended machine. This is only acceptable because the owner installs the agent themselves and the install screen discloses, before they agree, that the operator can see and control the computer at any time without any on-screen sign. The agent stays clearly named in Windows Apps and is uninstallable at any time; it is never hidden.
+- Sessions are silent: no notification and no privacy bar, so the user can work on an unattended machine. This is only acceptable because the owner installs the agent themselves and the install screen discloses, before they agree, that the account holder can see and control the computer at any time without any on-screen sign. The agent stays clearly named in Windows Apps and is uninstallable at any time; it is never hidden.
 - Secrets live in `.env`, which is never committed.
 
 ## 9. Deployment
@@ -263,7 +299,7 @@ This app can control other people's computers, so these rules apply from the fir
 | `tunnel` | Temporary Cloudflare address | Testing with a computer elsewhere |
 | `public` | Caddy with a trusted certificate, on your own domain | Production |
 
-In `lan` and `tunnel` modes the dashboard is only reachable from the computer running it. The script creates all secrets, the MeshCentral accounts and the device group, and is safe to run again.
+In `lan` and `tunnel` modes the dashboard is only reachable from the computer running it. The script creates all secrets and the MeshCentral `admin`/`cc-service` accounts, starts the installer builder, and is safe to run again. Tenant device groups are not created here; the app creates each one when its account first signs in. On a fresh database the script also prints sign-up guidance and, when `SIGNUP_MODE=invite`, mints the first invite code with `scripts/invite.sh`.
 
 In `tunnel` mode, traffic passes through Cloudflare, the MeshCentral login page is public while the tunnel is open, and the address changes whenever the tunnel restarts.
 
@@ -287,15 +323,18 @@ README.md                     # how to run it
 docker-compose.yml
 .env.example
 caddy/                        # one Caddyfile per mode
+branding/                     # drop-in logo.svg, applied by scripts/apply-branding.sh
+installer/                    # per-tenant MSI: build.sh, server.py (builder service), WiX source
 meshcentral/
   config.template.json        # rendered to runtime/config.json by start.sh
-  bootstrap.js                # creates the device group and cc-service
+  bootstrap.js                # creates cc-service
   web/                        # auto-connect and styling for the viewer
-scripts/                      # start, stop, backup, restore, set-password
+scripts/                      # start, stop, backup, restore, invite, apply-branding
 app/                          # Next.js
-  src/app/                    # pages and API routes
+  src/app/                    # pages (dashboard, account, activity, login, signup) and API routes
   src/components/
-  src/server/                 # mesh.ts (MeshCentral client), core.ts (rules), db.ts, auth.ts
+  src/server/                 # mesh.ts (MeshCentral client), core.ts (tenant rules),
+                              #   db.ts, users.ts, auth.ts, env.ts
 docs/architecture.md
 ```
 
@@ -352,6 +391,20 @@ The MSI is built and published. It was tested in Wine, an emulated Windows, not 
 - [ ] `public` mode on a fresh server, using only the README
 - [ ] A backup restores onto a new server and agents reconnect
 - [ ] Agents stay connected through a TLS certificate renewal
+
+### Milestone 6: Multi-tenancy
+
+Validated end to end against the live MeshCentral with the service account (Linux, curl):
+
+- [x] Sign-up creates an account and signs it in; a bad password is rejected
+- [x] Each account is provisioned its own MeshCentral device group on first use
+- [x] Two accounts get distinct groups, and one account never sees the other's machines
+- [x] `SIGNUP_MODE=invite`: no code is rejected, a valid code is accepted, reuse is blocked
+- [x] Per-tenant installer builds, is cached on the second request, and is served internally
+- [x] Password change keeps the current session but revokes older cookies
+- [x] "Sign out everywhere" revokes every session for the account
+- [x] Deleting an account removes its machines and its MeshCentral group
+- [ ] The same under real load and on Windows machines
 
 ## 12. Open questions
 
