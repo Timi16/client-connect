@@ -49,14 +49,9 @@ esac
 
 [ -n "$(get MESH_ADMIN_PASSWORD)" ] || put MESH_ADMIN_PASSWORD "$(secret 16)Aa1!"
 [ -n "$(get MESH_SESSION_KEY)" ] || put MESH_SESSION_KEY "$(secret 32)"
-[ -n "$(get INSTALL_TOKEN)" ] || put INSTALL_TOKEN "$(secret 8)"
 [ -n "$(get SESSION_SECRET)" ] || put SESSION_SECRET "$(secret 32)"
-
-NEW_PASSWORD=""
-if [ -z "$(get OPERATOR_PASSWORD_HASH)" ]; then
-  NEW_PASSWORD="$(secret 8)"
-  put OPERATOR_PASSWORD_HASH "$(printf %s "$NEW_PASSWORD" | scripts/hash-password.sh)"
-fi
+# How new accounts are created: invite (default) | open | email | closed.
+[ -n "$(get SIGNUP_MODE)" ] || put SIGNUP_MODE invite
 
 put MODE "$MODE"
 # Compose reads every variable even for a single service, so give it values before the first call.
@@ -114,15 +109,27 @@ put MESH_GROUP_ID "'$(field groupId)'"
 put MESH_TOKEN_USER "'$(field tokenUser)'"
 put MESH_TOKEN_PASS "'$(field tokenPass)'"
 
-say "Building the Windows installer..."
-docker compose build -q installer && docker compose run --rm -T installer || die "The Windows installer could not be built. See the message above."
+# Installers are built per tenant, on demand, by the builder service. If the address
+# changed, drop cached installers so each rebuilds for the new address when next requested.
+if [ -n "$OLD_HOST" ] && [ "$OLD_HOST" != pending ] && [ "$OLD_HOST" != "$HOST" ]; then
+  rm -rf runtime/get/* 2>/dev/null || true
+fi
+say "Starting the installer builder..."
+docker compose up -d --build installer >/dev/null || die "The installer builder could not start. See the message above."
 
 say "Starting the dashboard..."
 docker compose up -d --build app
 
 echo
 say "Client Connect is running: $APP_URL"
-[ -n "$NEW_PASSWORD" ] && say "Your dashboard password: $NEW_PASSWORD   (shown once, save it now)"
+echo "Open it and create your account; your machines stay private to your account."
+if [ "$(get SIGNUP_MODE)" = invite ]; then
+  USERS=$(docker compose exec -T app node -e 'try{const{DatabaseSync}=require("node:sqlite");const db=new DatabaseSync("/data/client-connect.db");process.stdout.write(String(db.prepare("SELECT count(*) c FROM users").get().c))}catch{process.stdout.write("?")}' 2>/dev/null || echo "?")
+  if [ "$USERS" = 0 ]; then
+    CODE=$(scripts/invite.sh 2>/dev/null || true)
+    [ -n "$CODE" ] && say "Invite code for your first account: $CODE   (sign-ups need an invite; make more with scripts/invite.sh)"
+  fi
+fi
 echo "Machines connect to: $HOST"
 if [ "$MODE" = tunnel ]; then
   echo "This address is public and temporary. It changes if the tunnel or Docker restarts, and agents installed"

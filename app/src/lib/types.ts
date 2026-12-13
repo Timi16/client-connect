@@ -20,6 +20,11 @@ export interface Snapshot {
   machines: Machine[];
 }
 
+export interface Installers {
+  x64: string;
+  arm64: string;
+}
+
 export interface StartedSession {
   id: string;
   url: string;

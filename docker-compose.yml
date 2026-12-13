@@ -35,10 +35,9 @@ services:
       MESH_HOST: ${MESH_HOST:?run scripts/start.sh}
       MESH_TOKEN_USER: ${MESH_TOKEN_USER:-}
       MESH_TOKEN_PASS: ${MESH_TOKEN_PASS:-}
-      MESH_GROUP_ID: ${MESH_GROUP_ID:-}
-      INSTALL_TOKEN: ${INSTALL_TOKEN:?run scripts/start.sh}
       VIEWER_URL: ${VIEWER_URL:?run scripts/start.sh}
       APP_URL: ${APP_URL:?run scripts/start.sh}
+      BUILDER_URL: http://installer:8099
       SIGNUP_MODE: ${SIGNUP_MODE:-invite}
       SESSION_SECRET: ${SESSION_SECRET:?run scripts/start.sh}
       SESSION_MINUTES: ${SESSION_MINUTES:-240}
@@ -55,14 +54,16 @@ services:
   # Builds the Windows installer for the current address, then exits. Run by scripts/start.sh.
   installer:
     build: ./installer
-    profiles: [build]
+    restart: unless-stopped
     environment:
-      MESH_HOST: ${MESH_HOST:-}
-      MESH_GROUP_ID: ${MESH_GROUP_ID:-}
-      INSTALL_TOKEN: ${INSTALL_TOKEN:-}
+      MESH_HOST: ${MESH_HOST:?run scripts/start.sh}
     volumes:
       - ./runtime/get:/out
+    expose: ["8099"]
     networks: [internal]
+    depends_on:
+      meshcentral:
+        condition: service_healthy
 
   # MODE=lan and MODE=public: TLS in front of MeshCentral.
   caddy:

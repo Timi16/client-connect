@@ -1,7 +1,7 @@
 import "server-only";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import type { Enrollment, Machine, MachineType, Snapshot, StartedSession } from "@/lib/types";
+import type { Enrollment, Installers, Machine, MachineType, Snapshot, StartedSession } from "@/lib/types";
 import { UserError } from "./auth";
 import { setMeshGroup, type User } from "./users";
 import { db } from "./db";
@@ -69,6 +69,40 @@ class Core extends EventEmitter {
     try { return await pending; } catch (error) {
       console.error("Could not create a device group:", (error as Error).message);
       return null;
+    }
+  }
+
+  // --- Installer ---
+
+  /** The download links for this user's machines. */
+  installerLinks(user: User): Installers {
+    const base = `https://${env.meshHost}`;
+    const x64 = `${base}/get/${user.install_token}/ClientConnect.msi`;
+    const arm64 = user.mesh_group_id
+      ? `${base}/meshagents?${new URLSearchParams({ id: "43", meshid: user.mesh_group_id.split("/")[2], installflags: "2" })}`
+      : x64;
+    return { x64, arm64 };
+  }
+
+  /** Asks the builder to produce this user's installer (cached per tenant). True when ready to download. */
+  async ensureInstaller(user: User): Promise<boolean> {
+    if (!user.mesh_group_id) return false;
+    try {
+      const res = await fetch(`${env.builderUrl}/build`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ meshid: user.mesh_group_id, token: user.install_token }),
+        signal: AbortSignal.timeout(90_000),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ready?: boolean; error?: string; detail?: string };
+      if (!res.ok || data.ready !== true) {
+        console.error("Installer build failed:", data.error ?? data.detail ?? res.status);
+        return false;
+      }
+      return true;
+    } catch (error) {
+      console.error("Could not reach the installer builder:", (error as Error).message);
+      return false;
     }
   }
 
