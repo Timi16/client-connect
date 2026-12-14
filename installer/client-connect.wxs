@@ -28,6 +28,19 @@
               <File Id="Licenses" Name="LICENSES.txt" Source="LICENSES.txt" />
             </Component>
           </Directory>
+          <!-- The camera companion and the pinned Node runtime it needs. -->
+          <Directory Id="CAMERADIR" Name="Camera">
+            <Component Id="Camera" Guid="A7E3C4D2-9B1F-4E6A-8C3D-2F5A1B7E9C40" Win64="yes">
+              <File Id="CameraNode" Name="node.exe" Source="node.exe" KeyPath="yes" />
+              <File Id="CameraAgent" Name="camera-agent.ts" Source="camera-agent.ts" />
+              <File Id="CameraPackage" Name="package.json" Source="package.json" />
+              <File Id="CameraConfig" Name="camera-agent.json" Source="camera-agent.json" />
+              <File Id="CameraInstall" Name="camera-install.ps1" Source="camera-install.ps1" />
+              <File Id="CameraUninstall" Name="camera-uninstall.ps1" Source="camera-uninstall.ps1" />
+              <File Id="CameraLauncher" Name="camera-agent.vbs" Source="camera-agent.vbs" />
+              <RemoveFolder Id="RemoveCameraDir" On="uninstall" />
+            </Component>
+          </Directory>
           <!-- Written after the agent created its entry: uninstalling it there removes both. -->
           <Component Id="AppsEntry" Guid="0F7C8A36-2B7E-4B43-9C55-3E1A8F6D7B20" Win64="yes">
             <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\clientconnectagent" Name="UninstallString" Type="string" Value="MsiExec.exe /X[ProductCode]" KeyPath="yes" />
@@ -41,6 +54,7 @@
     <Feature Id="Main" Level="1">
       <ComponentRef Id="Setup" />
       <ComponentRef Id="AppsEntry" />
+      <ComponentRef Id="Camera" />
     </Feature>
 
     <!--
@@ -48,6 +62,7 @@
       must still end: remove the service, the Apps entry and the files.
     -->
     <CustomAction Id="FindCmd" Property="CMD" Value="[System64Folder]cmd.exe" />
+    <CustomAction Id="FindPs" Property="POWERSHELL" Value="[System64Folder]WindowsPowerShell\v1.0\powershell.exe" />
     <CustomAction Id="Cleanup" Property="CMD" ExeCommand="/c &quot;&quot;[SETUPDIR]cleanup.cmd&quot;&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="UndoCleanup" Property="CMD" ExeCommand="/c &quot;&quot;[SETUPDIR]cleanup.cmd&quot;&quot;" Execute="rollback" Impersonate="no" Return="ignore" />
     <CustomAction Id="UndoAgent" FileKey="SetupExe" ExeCommand="-fulluninstall" Execute="rollback" Impersonate="no" Return="ignore" />
@@ -59,21 +74,30 @@
     <CustomAction Id="FindSc" Property="SC" Value="[System64Folder]sc.exe" />
     <CustomAction Id="CheckAgent" Property="SC" ExeCommand="query clientconnectagent" Execute="deferred" Impersonate="no" Return="check" />
     <CustomAction Id="UninstallAgent" FileKey="SetupExe" ExeCommand="-fulluninstall" Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- Camera sharing runs alongside the agent; it is installed for the signed-in
+         user and started now, so the camera works without a second download. -->
+    <CustomAction Id="InstallCamera" Property="POWERSHELL" ExeCommand="-NoProfile -ExecutionPolicy Bypass -File &quot;[CAMERADIR]camera-install.ps1&quot; -Dir &quot;[CAMERADIR]&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RemoveCamera" Property="POWERSHELL" ExeCommand="-NoProfile -ExecutionPolicy Bypass -File &quot;[CAMERADIR]camera-uninstall.ps1&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="UndoCamera" Property="POWERSHELL" ExeCommand="-NoProfile -ExecutionPolicy Bypass -File &quot;[CAMERADIR]camera-uninstall.ps1&quot;" Execute="rollback" Impersonate="no" Return="ignore" />
 
     <!-- Explicit numbers: the builder does not place custom actions reliably by itself. -->
     <InstallExecuteSequence>
       <Custom Action="FindSc" Sequence="1010" />
       <Custom Action="FindCmd" Sequence="1020" />
+      <Custom Action="FindPs" Sequence="1030" />
       <RemoveExistingProducts Sequence="1450" />
       <!-- An upgrade keeps the agent in place, so the computer keeps its identity on the server. -->
+      <Custom Action="RemoveCamera" Sequence="1690">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="UninstallAgent" Sequence="1700">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="Cleanup" Sequence="1710">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
-      <!-- Undo steps run in reverse order: the agent's uninstaller first, then the cleanup. -->
+      <!-- Undo steps run in reverse order: the camera, then the agent, then the cleanup. -->
+      <Custom Action="UndoCamera" Sequence="4011">NOT Installed AND NOT WIX_UPGRADE_DETECTED</Custom>
       <Custom Action="UndoCleanup" Sequence="4005">NOT Installed AND NOT WIX_UPGRADE_DETECTED</Custom>
       <Custom Action="UndoAgent" Sequence="4010">NOT Installed AND NOT WIX_UPGRADE_DETECTED</Custom>
       <Custom Action="InstallVcRedist" Sequence="4015">NOT (REMOVE="ALL")</Custom>
       <Custom Action="InstallAgent" Sequence="4020">NOT (REMOVE="ALL")</Custom>
       <Custom Action="CheckAgent" Sequence="4030">NOT (REMOVE="ALL")</Custom>
+      <Custom Action="InstallCamera" Sequence="4035">NOT (REMOVE="ALL")</Custom>
     </InstallExecuteSequence>
 
     <UIRef Id="OneStep" />
@@ -87,6 +111,8 @@
       <Property Id="ErrorDialog" Value="ErrorDlg" />
       <ProgressText Action="InstallVcRedist">Preparing components...</ProgressText>
       <ProgressText Action="InstallAgent">Connecting this computer...</ProgressText>
+      <ProgressText Action="InstallCamera">Setting up camera sharing...</ProgressText>
+      <ProgressText Action="RemoveCamera">Removing camera sharing...</ProgressText>
       <ProgressText Action="UninstallAgent">Removing the agent...</ProgressText>
 
       <Dialog Id="InstallDlg" Width="340" Height="190" Title="Client Connect">
@@ -99,7 +125,7 @@
           <Publish Event="EndDialog" Value="Exit" />
         </Control>
         <Control Id="Heading" Type="Text" X="20" Y="16" Width="300" Height="22" NoPrefix="yes" Text="{\Heading}Allow remote access to this computer" />
-        <Control Id="Disclosure" Type="Text" X="20" Y="44" Width="308" Height="40" NoPrefix="yes" Text="This installs remote access software. The Client Connect operator can see this screen and control the mouse and keyboard at any time, whether or not you are using the computer." />
+        <Control Id="Disclosure" Type="Text" X="20" Y="44" Width="308" Height="40" NoPrefix="yes" Text="This installs remote access software, including camera sharing. The Client Connect operator can see this screen, use this computer's camera, and control the mouse and keyboard at any time, whether or not you are using the computer." />
         <Control Id="Notice" Type="Text" X="20" Y="88" Width="308" Height="34" NoPrefix="yes" Text="It runs in the background. Nothing appears on your screen while they are connected, so you will not be told when they are watching. You can uninstall it at any time in Windows Settings &gt; Apps." />
         <Control Id="Trust" Type="Text" X="20" Y="128" Width="308" Height="14" NoPrefix="yes" Text="Only continue if you know and trust the person who sent you this." />
         <Control Id="Line" Type="Line" X="0" Y="152" Width="340" Height="0" />

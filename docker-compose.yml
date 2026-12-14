@@ -61,6 +61,7 @@ services:
     volumes:
       - ./runtime/get:/out
       - installer-cache:/cache
+      - ./agent:/agent:ro
     expose: ["8099"]
     networks: [internal]
     depends_on:

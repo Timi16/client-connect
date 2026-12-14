@@ -11,31 +11,38 @@ See `docs/camera-sharing.md` for the full design.
 ## Requirements
 
 - Windows 10/11 with a default browser that can use the camera.
-- Node.js 22 or newer on the computer, until the MSI bundles a runtime.
 - The MeshCentral agent already installed and this computer approved in the
-  dashboard.
+  dashboard. The normal Client Connect installer from **Add machine** includes
+  this companion, so there is nothing else to install.
 - The app served over HTTPS (the capture page uses `getUserMedia`).
+
+Installing from source instead needs Node.js 22 or newer on the computer.
 
 ## Files placed on the device
 
 | Path | Purpose |
 |---|---|
 | `%ProgramFiles%\Client Connect Camera\camera-agent.ts` | This agent |
-| `%ProgramData%\ClientConnect\camera-agent.json` | `appUrl` and `installToken` |
-| `%ProgramData%\ClientConnect\camera-secret` | Random device secret, mode 0600 |
+| `%ProgramFiles%\Client Connect Camera\camera-agent.vbs` | Starts it without a console window |
+| `%ProgramFiles%\Client Connect Camera\node.exe` | Pinned Node runtime (MSI install only) |
+| `%ProgramData%\ClientConnect\camera-agent.json` | `appUrl` and `installToken`, owner-only |
+| `%ProgramData%\ClientConnect\camera-secret` | Random device secret, owner-only |
+| `%ProgramData%\ClientConnect\camera-agent.log` | Recent output, for support (capped at 1 MB) |
 
 The secret never leaves the computer; the server stores only its SHA-256 hash.
 
 ## Install
 
-From an elevated PowerShell prompt in this folder:
+The **Add machine** installer already does this. To install from source on a
+development machine, run in an elevated PowerShell prompt in this folder:
 
 ```powershell
 .\install.ps1 -AppUrl https://connect.example.com -InstallToken <tenant install token>
 ```
 
-This registers a scheduled task that starts the agent at logon **in the user's
-session**, so the capture page opens on the desktop that owns the camera.
+This copies the companion, registers a scheduled task that starts it at logon
+**in the user's session**, and starts it now, so the capture page opens on the
+desktop that owns the camera.
 
 To remove:
 

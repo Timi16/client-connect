@@ -127,7 +127,7 @@ class Core extends EventEmitter {
       const res = await fetch(`${env.builderUrl}/build`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ meshid: user.mesh_group_id, token: user.install_token }),
+        body: JSON.stringify({ meshid: user.mesh_group_id, token: user.install_token, appUrl: env.appUrl }),
         signal: AbortSignal.timeout(90_000),
       });
       const data = (await res.json().catch(() => ({}))) as { ready?: boolean; error?: string; detail?: string };

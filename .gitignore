@@ -8,3 +8,5 @@ node_modules/
 # local tooling / build artifacts
 .claude/
 *.tsbuildinfo
+__pycache__/
+*.pyc

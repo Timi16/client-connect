@@ -20,7 +20,7 @@
 
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
@@ -53,9 +53,19 @@ interface ClaimResponse {
 const configPath = process.env.CC_CAMERA_CONFIG ??
   join(process.env.ProgramData ?? (process.platform === "win32" ? "C:\\ProgramData" : "/var/lib"), "ClientConnect", "camera-agent.json");
 const secretPath = join(dirname(configPath), "camera-secret");
+const logPath = process.env.CC_CAMERA_LOG;
 
 function log(message: string) {
-  console.log(`${new Date().toISOString()} ${message}`);
+  const line = `${new Date().toISOString()} ${message}`;
+  console.log(line);
+  if (!logPath) return;
+  try {
+    // Keep the support log from growing without bound across months of uptime.
+    if (existsSync(logPath) && statSync(logPath).size > 1_000_000) writeFileSync(logPath, "");
+    appendFileSync(logPath, `${line}\n`);
+  } catch {
+    // Logging must never stop the companion.
+  }
 }
 
 function loadConfig(): Config {
@@ -240,7 +250,8 @@ async function main(): Promise<void> {
 
 if (process.argv[1] && /camera-agent\.(ts|js|mjs)$/.test(process.argv[1])) {
   void main().catch((error: Error) => {
-    console.error(error.message);
+    // Also reaches the support log when the MSI runs it without a console.
+    log(error.message);
     process.exitCode = 1;
   });
 }

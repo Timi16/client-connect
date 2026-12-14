@@ -72,6 +72,7 @@ export function AddMachine({ open, onOpenChange, installers }: { open: boolean; 
               <li>They open the link, open the file it downloads, click Install and choose Yes.</li>
               <li>The computer appears here under Waiting for approval. Approve it to connect.</li>
             </ol>
+            <p className="text-xs text-muted-foreground">Camera sharing is included, so the camera button works without a second download.</p>
             <p className="text-xs text-muted-foreground">If Windows warns about an unknown publisher, they choose More info, then Run anyway. The installer is not code signed yet.</p>
           </>
         )}

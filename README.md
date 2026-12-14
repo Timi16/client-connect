@@ -71,7 +71,9 @@ camera indicator still apply, and either side can stop instantly. The browser on
 the device may ask for camera permission the first time; that is browser/Windows
 security, not a Client Connect prompt.
 
-The small device companion is in `agent/`; see
+The camera companion is included in the normal **Add machine** installer, so
+installing the agent is all a Windows computer needs. The source and a manual
+install script are in `agent/`; see
 [docs/camera-sharing.md](docs/camera-sharing.md) for setup, the security model
 and the TURN limitation for networks that block direct WebRTC connections.
 

@@ -34,6 +34,7 @@ $acl.AddAccessRule($rule)
 Set-Acl -Path $data -AclObject $acl
 
 Copy-Item -Force (Join-Path $PSScriptRoot "camera-agent.ts") (Join-Path $Destination "camera-agent.ts")
+Copy-Item -Force (Join-Path $PSScriptRoot "camera-agent.vbs") (Join-Path $Destination "camera-agent.vbs")
 
 $config = [ordered]@{
     appUrl       = $AppUrl.TrimEnd('/')
@@ -41,8 +42,9 @@ $config = [ordered]@{
 } | ConvertTo-Json -Depth 3
 Set-Content -Path (Join-Path $data "camera-agent.json") -Value $config -Encoding UTF8
 
-$script = Join-Path $Destination "camera-agent.ts"
-$action = New-ScheduledTaskAction -Execute $node.Source -Argument "--experimental-strip-types `"$script`""
+$vbs = Join-Path $Destination "camera-agent.vbs"
+$wscript = Join-Path $env:SystemRoot "System32\wscript.exe"
+$action = New-ScheduledTaskAction -Execute $wscript -Argument "//B `"$vbs`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 $principal = New-ScheduledTaskPrincipal `
     -UserId "$env:USERDOMAIN\$env:USERNAME" `
