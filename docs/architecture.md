@@ -225,7 +225,7 @@ camera_sessions
   machine_id             text not null references machines(id) on delete cascade
   user_id                text not null references users(id) on delete cascade
   requested_by           text not null references users(id) on delete cascade
-  status                 text not null     -- pending | active | denied | ended | expired
+  status                 text not null     -- active on start; pending is legacy
   capture_token_hash     text unique       -- SHA-256; the token is shown once to the device
   created_at             integer not null
   accepted_at            integer
@@ -323,6 +323,14 @@ This app can control other people's computers, so these rules apply from the fir
 - Secrets live in `.env`, which is never committed.
 
 ## 9. Deployment
+
+`scripts/deploy.sh` is the one-command server deployment. It preserves `.env`, `runtime/`, `backups/` and every Docker volume, backs up an existing stack, pulls only a clean checkout, then calls `scripts/start.sh` and health-checks the dashboard. It is safe to run again:
+
+```bash
+scripts/deploy.sh --domain example.com
+scripts/deploy.sh --mesh-host mesh.example.com --app-host connect.example.com
+scripts/deploy.sh                 # reuse MODE and hosts from .env
+```
 
 `scripts/start.sh` runs the same stack in three modes:
 

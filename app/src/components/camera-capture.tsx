@@ -100,23 +100,6 @@ export function CameraCapture({ token }: { token: string }) {
     };
   }, [stopSharing]);
 
-  useEffect(() => {
-    let cancelled = false;
-    api<Capture>("GET", `/api/camera/capture/${encodeURIComponent(token)}`)
-      .then((data) => {
-        if (cancelled) return;
-        loaded.current = true;
-        setCapture(data);
-        setPhase("ready");
-      })
-      .catch((failure: Error) => {
-        if (cancelled) return;
-        setError(failure.message);
-        setPhase("error");
-      });
-    return () => { cancelled = true; };
-  }, [token]);
-
   // Keep the session alive while this page is open, even if the camera failed
   // to start. Otherwise the server's stale sweep could end it while a Windows
   // permission prompt or a retry is still on screen.
@@ -134,7 +117,7 @@ export function CameraCapture({ token }: { token: string }) {
     };
   }, [capture, phase, token, stopSharing]);
 
-  async function pollSignal() {
+  const pollSignal = useCallback(async () => {
     if (!peer.current || answered.current || negotiating.current || stopped.current) return;
     negotiating.current = true;
     try {
@@ -166,10 +149,10 @@ export function CameraCapture({ token }: { token: string }) {
     } finally {
       negotiating.current = false;
     }
-  }
+  }, [token, stopSharing]);
 
-  const startSharing = useCallback(async () => {
-    if (!capture || started.current || starting.current) return;
+  const startSharing = useCallback(async (target: Capture | null) => {
+    if (!target || started.current || starting.current || stopped.current) return;
     starting.current = true;
     setError("");
     setPhase("starting");
@@ -192,7 +175,7 @@ export function CameraCapture({ token }: { token: string }) {
       const mediaTrack = media.getVideoTracks()[0];
       mediaTrack?.addEventListener("ended", () => stopSharing(true));
 
-      const pc = new RTCPeerConnection({ iceServers: capture.iceServers });
+      const pc = new RTCPeerConnection({ iceServers: target.iceServers });
       peer.current = pc;
       for (const track of media.getTracks()) pc.addTrack(track, media);
       pc.onconnectionstatechange = () => {
@@ -222,28 +205,43 @@ export function CameraCapture({ token }: { token: string }) {
     } finally {
       starting.current = false;
     }
-  }, [capture, stopSharing, teardown]);
+  }, [pollSignal, stopSharing, teardown]);
 
   // Administrator-initiated: a valid link starts the camera without waiting for
   // anyone at the computer to press a button. Windows and the browser may still
   // show their own camera permission/indicator; that cannot be bypassed by a web
   // page. If start-up fails, the Try again button below is a user gesture.
   useEffect(() => {
-    if (capture && phase === "ready") void startSharing();
-  }, [capture, phase, startSharing]);
+    let cancelled = false;
+    api<Capture>("GET", `/api/camera/capture/${encodeURIComponent(token)}`)
+      .then((data) => {
+        if (cancelled) return;
+        loaded.current = true;
+        setCapture(data);
+        setPhase("ready");
+        void startSharing(data);
+      })
+      .catch((failure: Error) => {
+        if (cancelled) return;
+        setError(failure.message);
+        setPhase("error");
+      });
+    return () => { cancelled = true; };
+  }, [token, startSharing]);
 
   function retry() {
+    if (!capture) return;
     setError("");
     started.current = false;
     stopped.current = false;
     answered.current = false;
     negotiating.current = false;
-    setPhase("ready");
+    void startSharing(capture);
   }
 
   const live = phase === "live";
   const machine = capture?.session.machine_name ?? "this computer";
-  const canStop = phase === "starting" || phase === "waiting" || phase === "live";
+  const canStop = phase === "starting" || phase === "waiting" || phase === "live" || phase === "error";
 
   return (
     <main className="grid min-h-dvh place-items-center bg-muted/40 p-4">

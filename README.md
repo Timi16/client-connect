@@ -22,6 +22,19 @@ account**. Sign-ups are open by default: anyone can register with no code. To
 lock that down, set `SIGNUP_MODE` in `.env` to `invite` (codes from
 `scripts/invite.sh`), `email`, or `closed`.
 
+On a server, use the one-command deploy script instead. It keeps the existing
+`.env`, database and MeshCentral identity, backs up first, and is safe to run
+again:
+
+```bash
+scripts/deploy.sh --domain example.com
+```
+
+That deploys the dashboard at `connect.example.com` and MeshCentral at
+`mesh.example.com`. Pass `--mesh-host` and `--app-host` separately if the names
+differ, or run `scripts/deploy.sh` with no arguments to reuse the mode and hosts
+already in `.env`.
+
 Each account is private: a user only ever sees the machines they added, in their
 own MeshCentral device group.
 
@@ -77,6 +90,7 @@ It updates the dashboard logo, the browser-tab favicon, and the installer icon.
 
 | Command | What it does |
 |---|---|
+| `scripts/deploy.sh` | Updates a server in place: backup, pull, rebuild, health-check. Keeps all data |
 | `scripts/stop.sh` | Stops everything and closes the tunnel. Data is kept |
 | `scripts/invite.sh` | Mints a sign-up invite code (needs the dashboard running) |
 | `scripts/backup.sh` | Saves all data to `backups/` |
@@ -88,9 +102,20 @@ private: without them, every agent has to be reinstalled.
 
 ## Update
 
-1. Run `scripts/backup.sh`.
-2. Change the MeshCentral version in `docker-compose.yml` and `scripts/start.sh`.
-3. Run `scripts/start.sh`, then open one machine to check it.
+On the server, run:
+
+```bash
+scripts/deploy.sh
+```
+
+It backs up the data, pulls the latest code only if the checkout has no local
+changes, rebuilds the app, and health-checks the dashboard. If you changed the
+pinned MeshCentral version, update it in `docker-compose.yml` and
+`scripts/start.sh` first. Then open one machine to check it.
+
+To deploy the checkout exactly as it is, without pulling, use
+`scripts/deploy.sh --no-pull`. To skip the pre-deploy backup, use
+`scripts/deploy.sh --no-backup` (not recommended).
 
 ## MeshCentral's own admin page
 
