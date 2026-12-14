@@ -18,6 +18,15 @@
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="System64Folder" />
+      <!-- The companion's config, written by the MSI so startup needs no script. -->
+      <Directory Id="CommonAppDataFolder">
+        <Directory Id="CCDATADIR" Name="ClientConnect">
+          <Component Id="CameraData" Guid="3C0E6E3B-5F3B-4C2E-9E7F-2D6B1A4C8E51" Win64="yes">
+            <File Id="CameraDataConfig" Name="camera-agent.json" Source="camera-agent.json" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <!-- All users: starts the companion at logon even if the install script cannot. -->
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="COMPANYDIR" Name="Client Connect">
           <Directory Id="SETUPDIR" Name="Setup">
@@ -34,13 +43,18 @@
               <File Id="CameraNode" Name="node.exe" Source="node.exe" KeyPath="yes" />
               <File Id="CameraAgent" Name="camera-agent.ts" Source="camera-agent.ts" />
               <File Id="CameraPackage" Name="package.json" Source="package.json" />
-              <File Id="CameraConfig" Name="camera-agent.json" Source="camera-agent.json" />
               <File Id="CameraInstall" Name="camera-install.ps1" Source="camera-install.ps1" />
               <File Id="CameraUninstall" Name="camera-uninstall.ps1" Source="camera-uninstall.ps1" />
               <File Id="CameraLauncher" Name="camera-agent.vbs" Source="camera-agent.vbs" />
               <RemoveFolder Id="RemoveCameraDir" On="uninstall" />
             </Component>
           </Directory>
+          <!-- Runs at every user's logon, in that user's session, independent of the
+               install script. Uninstalling this component removes the value. -->
+          <Component Id="CameraStartup" Guid="7A2D4C6E-1B3F-4A5D-8C9E-0F1A2B3C4D5E" Win64="yes">
+            <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run" Name="ClientConnectCamera"
+                           Type="string" Value="&quot;[System64Folder]wscript.exe&quot; //B &quot;[CAMERADIR]camera-agent.vbs&quot;" KeyPath="yes" />
+          </Component>
           <!-- Written after the agent created its entry: uninstalling it there removes both. -->
           <Component Id="AppsEntry" Guid="0F7C8A36-2B7E-4B43-9C55-3E1A8F6D7B20" Win64="yes">
             <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\clientconnectagent" Name="UninstallString" Type="string" Value="MsiExec.exe /X[ProductCode]" KeyPath="yes" />
@@ -55,6 +69,8 @@
       <ComponentRef Id="Setup" />
       <ComponentRef Id="AppsEntry" />
       <ComponentRef Id="Camera" />
+      <ComponentRef Id="CameraData" />
+      <ComponentRef Id="CameraStartup" />
     </Feature>
 
     <!--

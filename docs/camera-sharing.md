@@ -147,8 +147,9 @@ Page: `GET /camera/:token`.
 ## 6. Windows integration
 
 - The camera is captured by the browser on the device, not by the agent. Edge and Chrome use the standard Windows camera stack, so the privacy toggle and camera LED behave exactly as for any other webcam page.
-- The companion opens the capture page with the default browser and does not show a dialog. **Run it in the user's interactive session** (scheduled task at logon, or the user's startup folder), so the browser opens on the desktop that owns the camera. The provided `agent/install.ps1` registers an at-logon task for the current user.
-- **Packaging:** the normal `ClientConnect.msi` from **Add machine** installs the companion too. `installer/build.sh` bundles a pinned Node runtime (`node.exe`), `camera-agent.ts`, and a config containing the tenant's dashboard URL, so a person only double-clicks one installer. The MSI registers the at-logon task for the signed-in user and starts it immediately, using `camera-agent.vbs` so no console window appears. `agent/install.ps1` remains for development machines and installs the same way from source. The companion has no npm dependencies.
+- The companion opens the capture page with the default browser and does not show a dialog. **Run it in the user's interactive session**, so the browser opens on the desktop that owns the camera.
+- **Startup is independent of the install script.** The MSI installs the companion's config into `%ProgramData%\ClientConnect\` and adds a `HKLM\...\CurrentVersion\Run` entry that starts it (hidden, via `camera-agent.vbs`) at logon for every user. A PowerShell step then tries to start it immediately in the signed-in user's session; if that fails it writes `%ProgramData%\ClientConnect\camera-install.log` and the Run entry starts it at the next logon.
+- **Packaging:** the normal `ClientConnect.msi` from **Add machine** installs the companion too. `installer/build.sh` bundles a pinned Node runtime (`node.exe`), `camera-agent.ts`, the MSI-installed config in `%ProgramData%\ClientConnect\`, and an `HKLM\...\Run` launcher, so a person only double-clicks one installer. The install step additionally starts it immediately for the signed-in user. `agent/install.ps1` remains for development machines and installs from source. The companion has no npm dependencies.
 - The MeshCentral node id is read from the installed agent (`ClientConnect.exe` / `MeshAgent.exe`, or the service `ImagePath`), so no extra identity is introduced.
 
 ## 7. Configuration
@@ -214,7 +215,7 @@ Manual Windows checklist (not yet run):
 ## 9. Known limitations
 
 - **TURN is required for some networks.** The app uses a public STUN server by default so ordinary NATs connect, but it deliberately does not run a TURN service. Deployments that must work everywhere need a TURN service and `CAMERA_ICE_SERVERS`.
-- **The companion runs for the user who installed.** The MSI registers the at-logon task for the user signed in at install time. On a shared computer, camera sessions open on that user's desktop only.
+- **Multiple signed-in users.** The companion starts at logon for every user. A session is claimed once, so on a computer with two active sessions the capture page may open in the other one. Normal single-session PCs are unaffected.
 - **The companion must be running.** It is the only code that opens the capture page; without it the session is closed by the stale sweep.
 - **First-run browser permission.** A web page cannot grant itself camera permission. The first capture on a device may show the browser's permission prompt; after that it is automatic unless the user or Windows blocks the camera.
 - **No audio.** Video only.

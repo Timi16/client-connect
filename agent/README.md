@@ -25,16 +25,21 @@ Installing from source instead needs Node.js 22 or newer on the computer.
 | `%ProgramFiles%\Client Connect Camera\camera-agent.ts` | This agent |
 | `%ProgramFiles%\Client Connect Camera\camera-agent.vbs` | Starts it without a console window |
 | `%ProgramFiles%\Client Connect Camera\node.exe` | Pinned Node runtime (MSI install only) |
-| `%ProgramData%\ClientConnect\camera-agent.json` | `appUrl` and `installToken`, owner-only |
-| `%ProgramData%\ClientConnect\camera-secret` | Random device secret, owner-only |
+| `%ProgramData%\ClientConnect\camera-agent.json` | `appUrl` and `installToken` (installed by the MSI) |
+| `%ProgramData%\ClientConnect\camera-secret` | Random device secret |
 | `%ProgramData%\ClientConnect\camera-agent.log` | Recent output, for support (capped at 1 MB) |
+| `%ProgramData%\ClientConnect\camera-install.log` | Result of the MSI's immediate-start step |
 
 The secret never leaves the computer; the server stores only its SHA-256 hash.
 
 ## Install
 
-The **Add machine** installer already does this. To install from source on a
-development machine, run in an elevated PowerShell prompt in this folder:
+The **Add machine** installer already does this. It installs the config and an
+`HKLM\...\Run` entry that starts the companion at logon for every user, and
+tries to start it immediately in the signed-in session.
+
+To install from source on a development machine, run in an elevated PowerShell
+prompt in this folder:
 
 ```powershell
 .\install.ps1 -AppUrl https://connect.example.com -InstallToken <tenant install token>
