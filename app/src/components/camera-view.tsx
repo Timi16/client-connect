@@ -33,7 +33,10 @@ function statusText(session: CameraSessionInfo | null, live: boolean, error: str
     case "pending":
       return "Waiting for the device to open its camera…";
     case "active":
-      return live ? "Live. The person at the computer can stop sharing at any time." : "The camera has started. Connecting the video…";
+      if (live) return "Live. The person at the computer can stop sharing at any time.";
+      if (!session.claimed) return "Waiting for the camera companion on the device to open the camera page…";
+      if (!session.answer_ready) return "The camera page opened on the device. Waiting for the camera to start — a camera permission prompt may be waiting on that computer.";
+      return "Connecting the video…";
     case "denied":
       return "The camera session was declined on the device.";
     case "ended":
@@ -109,13 +112,21 @@ function Viewer({ machine, onClose, onAskAgain }: ViewerProps) {
     let pc: RTCPeerConnection | null = null;
     let poll: ReturnType<typeof setInterval> | null = null;
     let signal: ReturnType<typeof setInterval> | null = null;
+    let connectTimer: ReturnType<typeof setTimeout> | null = null;
     let offered = false;
     let answered = false;
+    let gotTrack = false;
     endedRef.current = false;
+
+    const clearConnectTimer = () => {
+      if (connectTimer) clearTimeout(connectTimer);
+      connectTimer = null;
+    };
 
     const stopTimers = () => {
       if (poll) clearInterval(poll);
       if (signal) clearInterval(signal);
+      clearConnectTimer();
       poll = null;
       signal = null;
     };
@@ -136,14 +147,19 @@ function Viewer({ machine, onClose, onAskAgain }: ViewerProps) {
         peer.addTransceiver("video", { direction: "recvonly" });
         peer.ontrack = (event) => {
           if (cancelled) return;
+          gotTrack = true;
+          clearConnectTimer();
+          setError("");
           const [remote] = event.streams;
           setStream(remote ?? new MediaStream([event.track]));
         };
         peer.onconnectionstatechange = () => {
           if (cancelled) return;
           if (peer.connectionState === "failed") {
-            setError("The video connection failed. Check that both networks allow WebRTC, or configure a TURN server.");
+            clearConnectTimer();
+            setError("The video connection failed. The device and this computer probably cannot reach each other directly; set CAMERA_ICE_SERVERS to a TURN server.");
           } else if (peer.connectionState === "connected") {
+            clearConnectTimer();
             setError("");
           }
         };
@@ -165,6 +181,14 @@ function Viewer({ machine, onClose, onAskAgain }: ViewerProps) {
               await pc.setRemoteDescription({ type: "answer", sdp: message.sdp });
               answered = true;
               setError("");
+              // If the answer is applied but no media arrives, the peers could not
+              // establish a path. Say so, instead of sitting on "Connecting…".
+              clearConnectTimer();
+              connectTimer = setTimeout(() => {
+                if (!cancelled && !gotTrack) {
+                  setError("The camera answered, but no video came through. If the device and this computer are on different networks, set CAMERA_ICE_SERVERS to a TURN server.");
+                }
+              }, 15_000);
             })
             .catch((failure: Error) => { if (!cancelled) setError(failure.message); });
         }, POLL_MS);
@@ -265,6 +289,9 @@ function Viewer({ machine, onClose, onAskAgain }: ViewerProps) {
           <Button variant="destructive" onClick={() => void stopNow()}>End camera session</Button>
         )}
         {terminal && <Button onClick={onAskAgain}>Start again</Button>}
+        {error && !terminal && session?.status === "active" && (
+          <Button onClick={onAskAgain}>Try again</Button>
+        )}
         <DialogClose render={<Button variant="outline" />}>Close</DialogClose>
       </DialogFooter>
     </>

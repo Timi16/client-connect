@@ -61,6 +61,7 @@ test("an administrator starts a session directly in the active state", () => {
   assert.ok(session.expires_at >= START + CAMERA_ACTIVE_MS);
   assert.equal(session.offer_ready, false);
   assert.equal(session.answer_ready, false);
+  assert.equal(session.claimed, false);
 });
 
 test("an administrator can send media signalling as soon as the session starts", () => {
@@ -84,6 +85,7 @@ test("the device companion claims a started session with no local approval", () 
   assert.deepEqual(cameraStartRequests(db, one, START + 1).map((request) => request.id), [session.id]);
   const claimed = claimCameraSession(db, { device: one, id: session.id, now: START + 1 });
   assert.equal(claimed.session.status, "active");
+  assert.equal(claimed.session.claimed, true);
   assert.ok(claimed.captureToken.length >= 32);
   assert.ok(claimed.session.expires_at >= START + CAMERA_ACTIVE_MS);
   assert.equal(cameraInfo(db, "u1", session.id, START + 1).status, "active");

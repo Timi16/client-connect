@@ -103,6 +103,7 @@ function info(row: CameraSessionRow): CameraSessionInfo {
     end_reason: row.end_reason,
     offer_ready: typeof row.offer_sdp === "string" && row.offer_sdp.length > 0,
     answer_ready: typeof row.answer_sdp === "string" && row.answer_sdp.length > 0,
+    claimed: typeof row.capture_token_hash === "string" && row.capture_token_hash.length > 0,
   };
 }
 

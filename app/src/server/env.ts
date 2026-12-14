@@ -6,6 +6,16 @@ function required(name: string): string {
   return value;
 }
 
+/**
+ * A public STUN server lets two browsers behind ordinary home/office NATs find
+ * each other. TURN is still required for restrictive (symmetric) NATs and is
+ * configured with CAMERA_ICE_SERVERS; set CAMERA_ICE_SERVERS=[] to disable even
+ * this default and use host candidates only.
+ */
+const DEFAULT_CAMERA_ICE = [
+  { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+];
+
 // Read lazily: `next build` imports these modules without any configuration.
 export const env = {
   get meshWsUrl() { return required("MESH_WS_URL"); },
@@ -31,13 +41,14 @@ export const env = {
     return Number.isInteger(value) && value > 0 ? Math.min(value, 480) : 240;
   },
   /**
-   * Optional WebRTC ICE servers for camera media, as a JSON array. Empty by
-   * default: direct host candidates work on a LAN and need no third party. A
-   * deployment that must cross restrictive NATs should set a TURN server here.
+   * Optional WebRTC ICE servers for camera media, as a JSON array. When unset or
+   * empty, a public STUN server is used so ordinary NATs can connect. Add a TURN
+   * server for restrictive NATs, or set `[]` to disable STUN and use host
+   * candidates only (LAN).
    */
   get cameraIceServers(): { urls: string | string[]; username?: string; credential?: string }[] {
-    const raw = process.env.CAMERA_ICE_SERVERS;
-    if (!raw) return [];
+    const raw = process.env.CAMERA_ICE_SERVERS?.trim();
+    if (!raw) return DEFAULT_CAMERA_ICE;
     try {
       const value: unknown = JSON.parse(raw);
       if (!Array.isArray(value)) return [];

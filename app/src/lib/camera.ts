@@ -31,6 +31,8 @@ export interface CameraSessionInfo {
   end_reason: string | null;
   offer_ready: boolean;
   answer_ready: boolean;
+  /** The device companion has opened the capture page for this session. */
+  claimed: boolean;
 }
 
 /** An administrator-started session that the device companion has not claimed yet. */

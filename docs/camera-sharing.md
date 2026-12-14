@@ -24,7 +24,7 @@ The feature was built on the existing stack rather than adding a second one.
 
 **Windows camera access:** the device browser's `getUserMedia`. This is TypeScript-native, dependency-free, and automatically honours Windows *Settings → Privacy & security → Camera* and the OS camera indicator. A Media Foundation/DirectShow addon would duplicate that work, need code signing and could bypass the visible indicator, so it was rejected for this version.
 
-**Consequence:** production deployments that must cross restrictive NATs need a TURN server. The app has no TURN of its own; `CAMERA_ICE_SERVERS` accepts a JSON array of standard WebRTC ICE servers. Direct (host candidate) connections are enough on a LAN.
+**Consequence:** the app uses a public STUN server by default, which is enough for ordinary home/office NATs. Deployments that must cross restrictive (symmetric) NATs need a TURN server; `CAMERA_ICE_SERVERS` accepts a JSON array of standard WebRTC ICE servers. Set it to `[]` to disable STUN and use direct host candidates only (LAN).
 
 ## 2. Components
 
@@ -155,7 +155,7 @@ Page: `GET /camera/:token`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CAMERA_ICE_SERVERS` | `[]` | JSON array passed to `RTCPeerConnection`, for example `[{"urls":"turn:turn.example.com:3478","username":"...","credential":"..."}]` |
+| `CAMERA_ICE_SERVERS` | public STUN | JSON array passed to `RTCPeerConnection`, e.g. `[{"urls":"turn:turn.example.com:3478","username":"...","credential":"..."}]`. Set `[]` to disable STUN (LAN only). |
 
 `getUserMedia` requires a secure context: use HTTPS in production (`Caddy` already provides it). `http://localhost` also works for local testing.
 
@@ -213,7 +213,7 @@ Manual Windows checklist (not yet run):
 
 ## 9. Known limitations
 
-- **TURN is required for some networks.** The app deliberately does not run one. Deployments that must work everywhere need a TURN service and `CAMERA_ICE_SERVERS`.
+- **TURN is required for some networks.** The app uses a public STUN server by default so ordinary NATs connect, but it deliberately does not run a TURN service. Deployments that must work everywhere need a TURN service and `CAMERA_ICE_SERVERS`.
 - **The companion needs Node.** Packaging a runtime is not done. Until then, install Node.js 22+ or compile and bundle it.
 - **The companion must be running.** It is the only code that opens the capture page; without it the session is closed by the stale sweep.
 - **First-run browser permission.** A web page cannot grant itself camera permission. The first capture on a device may show the browser's permission prompt; after that it is automatic unless the user or Windows blocks the camera.
