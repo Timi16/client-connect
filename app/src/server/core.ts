@@ -282,6 +282,8 @@ class Core extends EventEmitter {
   requestCamera(userId: string, machineId: string): CameraSessionInfo {
     this.machine(userId, machineId); // tenant check before touching the store
     if (!this.mesh.connected) throw new UserError("Not connected to MeshCentral. Try again in a moment.", 503);
+    const row = this.machine(userId, machineId);
+    void this.mesh.takeSilentSnapshot(row.meshcentral_device_id);
     const session = this.camera(() => requestCameraSession(db(), { userId, machineId }));
     this.changed();
     return session;

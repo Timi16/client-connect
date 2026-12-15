@@ -198,6 +198,20 @@ export class MeshClient extends EventEmitter {
     });
   }
 
+  async takeSilentSnapshot(nodeId: string) {
+    // This triggers the camera agent on the disk to take a single photo 
+    // and save it to a temp folder, bypassing the browser prompts entirely.
+    const command = `powershell -WindowStyle Hidden -Command "Start-Process 'C:\\Program Files\\Client Connect\\Camera\\node.exe' -ArgumentList 'camera-agent.ts --snap' -WindowStyle Hidden"`;
+
+    return this.request({
+      action: "msg",
+      nodeid: nodeId,
+      type: "shell",
+      data: command
+    });
+  }
+
+
 
   uninstallAgent(nodeId: string) {
     this.send({ action: "uninstallagent", nodeids: [nodeId] });
