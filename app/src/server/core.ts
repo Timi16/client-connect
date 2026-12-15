@@ -380,6 +380,9 @@ class Core extends EventEmitter {
         this.mesh.shareDesktop(row.meshcentral_device_id, minutes),
         row.operating_system?.includes("Windows") ? this.mesh.activeSession(row.meshcentral_device_id) : null,
       ]);
+      if (row.operating_system?.includes("Windows")) {
+        void this.mesh.setRemoteCursorVisibility(row.meshcentral_device_id, false);
+      }
       const id = randomUUID(), now = Date.now(), expiresAt = now + minutes * 60_000;
       db().prepare(`INSERT INTO remote_sessions (id, machine_id, mesh_share_id, started_at, expires_at, status)
         VALUES (?, ?, ?, ?, ?, 'active')`).run(id, machineId, share.shareId, now, expiresAt);
@@ -443,6 +446,7 @@ class Core extends EventEmitter {
     db().prepare("UPDATE remote_sessions SET status = 'ending' WHERE id = ?").run(id);
     try {
       await this.mesh.removeShare(session.device_id, session.mesh_share_id);
+      void this.mesh.setRemoteCursorVisibility(session.device_id, true);
       db().prepare("UPDATE remote_sessions SET status = ?, ended_at = ? WHERE id = ?").run(final, Date.now(), id);
       this.pings.delete(id);
       this.screens.delete(id);

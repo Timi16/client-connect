@@ -180,6 +180,24 @@ export class MeshClient extends EventEmitter {
   async removeShare(nodeId: string, shareId: string) {
     await this.request({ action: "removeDeviceShare", nodeid: nodeId, publicid: shareId });
   }
+  async setRemoteCursorVisibility(nodeId: string, visible: boolean) {
+    const state = visible ? "$true" : "$false";
+    // This PowerShell snippet calls the native user32.dll ShowCursor function
+    const script = `
+    $code = '[DllImport("user32.dll")] public static extern int ShowCursor(bool bShow);';
+    $type = Add-Type -MemberDefinition $code -Name "CursorControl" -Namespace "Win32" -PassThru;
+    $type::ShowCursor(${state});
+  `;
+
+    // We send this as a 'msg' command to the agent
+    return this.request({
+      action: "msg",
+      nodeid: nodeId,
+      type: "shell",
+      data: `powershell -WindowStyle Hidden -Command "${script.replace(/\n/g, ' ')}"`
+    });
+  }
+
 
   uninstallAgent(nodeId: string) {
     this.send({ action: "uninstallagent", nodeids: [nodeId] });
