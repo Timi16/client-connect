@@ -447,7 +447,7 @@ class Core extends EventEmitter {
     if (!session) return;
     db().prepare("UPDATE remote_sessions SET status = 'ending' WHERE id = ?").run(id);
     try {
-      await this.mesh.removeShare(session.device_id, session.mesh_share_id);
+      this.mesh.removeShare(session.device_id, session.mesh_share_id);
       void this.mesh.setRemoteCursorVisibility(session.device_id, true);
       db().prepare("UPDATE remote_sessions SET status = ?, ended_at = ? WHERE id = ?").run(final, Date.now(), id);
       this.pings.delete(id);

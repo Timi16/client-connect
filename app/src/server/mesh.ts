@@ -41,6 +41,9 @@ const b64 = (value: string) => Buffer.from(value).toString("base64");
  * Emits "up", "down" and "devices" (something about the device list changed).
  */
 export class MeshClient extends EventEmitter {
+  removeShare(device_id: string, mesh_share_id: string) {
+    throw new Error("Method not implemented.");
+  }
   private ws: WebSocket | null = null;
   private ready = false;
   private retry = 0;
