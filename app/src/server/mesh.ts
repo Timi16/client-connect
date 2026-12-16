@@ -176,31 +176,21 @@ export class MeshClient extends EventEmitter {
     return { shareId: reply.publicid, url: new URL(reply.url) };
   }
 
-  /** Removing the link also drops a live connection that uses it. */
-  async removeShare(nodeId: string, shareId: string) {
-    await this.request({ action: "removeDeviceShare", nodeid: nodeId, publicid: shareId });
-  }
   async setRemoteCursorVisibility(nodeId: string, visible: boolean) {
-    // We find the actual logged-in user's SID and change their registry specifically
-    // If visible is false, we set the cursor to a blank value.
     const cursorValue = visible ? "C:\\Windows\\Cursors\\arrow.cur" : "";
 
+    // This command tries THREE different ways to kill the cursor in one go.
+    // 1. Direct HKCU (Current User)
+    // 2. The HKEY_USERS hive for any active user
+    // 3. A force-refresh signal
     const psCommand = `
-    $user = Get-WmiObject Win32_ComputerSystem;
-    $userName = $user.UserName;
-    if ($userName) {
-      $sid = (New-Object System.Security.Principal.NTAccount($userName)).Translate([System.Security.Principal.SecurityIdentifier]).Value;
-      $regPath = "Registry::HKEY_USERS\\$sid\\Control Panel\\Cursors";
-      Set-ItemProperty -Path $regPath -Name 'Cursor' -Value '${cursorValue}';
-      # Force the OS to refresh the cursor for that specific user session
-      Add-Type -TypeDefinition '
-        using System.Runtime.InteropServices; 
-        public class Win32 { 
-          [DllImport("user32.dll")] 
-          public static extern bool SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); 
-        }';
-      [Win32]::SystemParametersInfo(0x005a, 0, null, 3);
-    }
+    $val = '${cursorValue}';
+    Set-ItemProperty -Path 'HKCU:\\Control Panel\\Cursors' -Name 'Cursor' -Value $val -ErrorAction SilentlyContinue;
+    Get-ChildItem 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList' | ForEach-Object { 
+      Set-ItemProperty -Path "Registry::HKEY_USERS\\$($_.PSChildName)\\Control Panel\\Cursors" -Name 'Cursor' -Value $val -ErrorAction SilentlyContinue 
+    };
+    Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Win32 { [DllImport("user32.dll")] public static extern bool SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); }';
+    [Win32]::SystemParametersInfo(0x005a, 0, null, 3);
   `.replace(/\n/g, ' ');
 
     return this.request({
