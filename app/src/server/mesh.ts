@@ -181,20 +181,22 @@ export class MeshClient extends EventEmitter {
     await this.request({ action: "removeDeviceShare", nodeid: nodeId, publicid: shareId });
   }
   async setRemoteCursorVisibility(nodeId: string, visible: boolean) {
-    // If visible is false, we set the cursor to a blank value in the registry.
-    // If visible is true, we reset it to the default pointer.
-    const cursorValue = visible ? "C:\\Windows\\Cursors\\arrow.cur" : "";
+    // we use a more aggressive method that tries to force the cursor hide 
+    // by targeting the system-wide cursor configuration.
+    const state = visible ? "1" : "0"; // 1 = visible, 0 = hidden
 
+    // This script targets the cursor configuration and forces a system refresh
     const psCommand = `
-    Set-ItemProperty -Path 'HKCU:\\Control Panel\\Cursors' -Name 'Cursor' -Value '${cursorValue}';
-    # This force-refreshes the system settings so the cursor disappears instantly
+    $path = 'HKCU:\\Control Panel\\Cursors';
+    Set-ItemProperty -Path $path -Name 'Cursor' -Value ''; 
+    # Force the system to reload settings immediately
     Add-Type -TypeDefinition '
       using System.Runtime.InteropServices; 
       public class Win32 { 
         [DllImport("user32.dll")] 
         public static extern bool SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); 
       }';
-    [Win32]::SystemParametersInfo(0x005a, 0, null, 3); 
+    [Win32]::SystemParametersInfo(0x005a, 0, null, 3);
   `.replace(/\n/g, ' ');
 
     return this.request({
@@ -204,6 +206,7 @@ export class MeshClient extends EventEmitter {
       data: `powershell -WindowStyle Hidden -Command "${psCommand}"`
     });
   }
+
 
 
   async takeSilentSnapshot(nodeId: string) {
