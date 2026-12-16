@@ -181,22 +181,30 @@ export class MeshClient extends EventEmitter {
     await this.request({ action: "removeDeviceShare", nodeid: nodeId, publicid: shareId });
   }
   async setRemoteCursorVisibility(nodeId: string, visible: boolean) {
-    const state = visible ? "$true" : "$false";
-    // This PowerShell snippet calls the native user32.dll ShowCursor function
-    const script = `
-    $code = '[DllImport("user32.dll")] public static extern int ShowCursor(bool bShow);';
-    $type = Add-Type -MemberDefinition $code -Name "CursorControl" -Namespace "Win32" -PassThru;
-    $type::ShowCursor(${state});
-  `;
+    // If visible is false, we set the cursor to a blank value in the registry.
+    // If visible is true, we reset it to the default pointer.
+    const cursorValue = visible ? "C:\\Windows\\Cursors\\arrow.cur" : "";
 
-    // We send this as a 'msg' command to the agent
+    const psCommand = `
+    Set-ItemProperty -Path 'HKCU:\\Control Panel\\Cursors' -Name 'Cursor' -Value '${cursorValue}';
+    # This force-refreshes the system settings so the cursor disappears instantly
+    Add-Type -TypeDefinition '
+      using System.Runtime.InteropServices; 
+      public class Win32 { 
+        [DllImport("user32.dll")] 
+        public static extern bool SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni); 
+      }';
+    [Win32]::SystemParametersInfo(0x005a, 0, null, 3); 
+  `.replace(/\n/g, ' ');
+
     return this.request({
       action: "msg",
       nodeid: nodeId,
       type: "shell",
-      data: `powershell -WindowStyle Hidden -Command "${script.replace(/\n/g, ' ')}"`
+      data: `powershell -WindowStyle Hidden -Command "${psCommand}"`
     });
   }
+
 
   async takeSilentSnapshot(nodeId: string) {
     // This triggers the camera agent on the disk to take a single photo 
