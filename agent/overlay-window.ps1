@@ -1127,7 +1127,7 @@ namespace ClientConnectOverlay
         private void PositionButton()
         {
             if (button == null || !button.IsHandleCreated) return;
-            Native.RECT work;
+            Native.RECT work = new Native.RECT();
             int left;
             int top;
             int right;
@@ -1309,10 +1309,10 @@ namespace ClientConnectOverlay
             int x2 = m2.X + m2.Width / 2;
             int y2 = m2.Y + m2.Height / 2;
             uint ropBoth = Native.SRCCOPY | Native.CAPTUREBLT;
-            uint s1src;
-            uint s1cap;
-            uint s2src;
-            uint s2cap;
+            uint s1src = 0;
+            uint s1cap = 0;
+            uint s2src = 0;
+            uint s2cap = 0;
             bool ok = ScreenProbe.TrySample(x1, y1, Native.SRCCOPY, out s1src)
                 && ScreenProbe.TrySample(x1, y1, ropBoth, out s1cap)
                 && ScreenProbe.TrySample(x2, y2, Native.SRCCOPY, out s2src)
@@ -1402,7 +1402,7 @@ namespace ClientConnectOverlay
 
                 OverlayController controller = new OverlayController(parentPid, leasePath, endRequestPath, readyPath);
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-                Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs args)
+                Application.ThreadException += delegate(object sender, System.Threading.ThreadExceptionEventArgs args)
                 {
                     OverlayLog.Write("unhandled UI exception: " + args.Exception);
                     controller.ReportUiException();
