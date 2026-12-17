@@ -728,6 +728,12 @@ namespace ClientConnectOverlay
             base.WndProc(ref m);
         }
 
+        public void ApplyTopMost()
+        {
+            if (!IsHandleCreated) return;
+            Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        }
+
         public void SetEnding(string text)
         {
             clickEnabled = false;
