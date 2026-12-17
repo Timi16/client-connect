@@ -54,9 +54,11 @@ export const SCHEMA = `
     -- maintenance notice was actually displayed for this session.
     device_confirmed_at INTEGER,
     -- Operator-controlled switch: show the local maintenance notice while
-    -- this session is connected. Off by default until toggled in the dashboard.
+    -- this session is connected. The notice is a five-minute window once
+    -- switched on. Off by default until toggled in the dashboard.
     maintenance_mode INTEGER NOT NULL DEFAULT 0 CHECK (maintenance_mode IN (0,1)),
-    -- When maintenance mode was last switched on; anchors the confirmation timeout.
+    -- When maintenance mode was last switched on; anchors the five-minute
+    -- notice window and the confirmation timeout inside that window.
     maintenance_started_at INTEGER
   ) STRICT;
 

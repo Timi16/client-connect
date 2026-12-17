@@ -116,7 +116,7 @@ function Live({ machine, session, onDisconnect }: { machine: Machine; session: S
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="outline" className={`${dark} ${maintenance ? "!bg-white/20 ring-1 ring-white/50" : ""}`}
             aria-pressed={maintenance} disabled={!online || maintenanceBusy}
-            title="Show the maintenance notice on the remote computer's physical screen. It stays out of your remote view."
+            title="Show the maintenance notice on the remote computer's physical screen for five minutes. It stays out of your remote view."
             onClick={() => void toggleMaintenance()}><Wrench aria-hidden />{maintenance ? "Maintenance mode on" : "Maintenance mode"}</Button>
           <Button size="sm" variant="outline" className={dark} aria-pressed={hideCursor} title="Hide your own mouse cursor over the remote screen. Does not affect the remote computer." onClick={toggleCursor}><MousePointer2Off aria-hidden />{hideCursor ? "Show cursor" : "Hide cursor"}</Button>
           <Button size="sm" variant="outline" className={dark} disabled={!online} onClick={() => frame.current?.requestFullscreen().catch(() => {})}><Maximize aria-hidden />Full screen</Button>

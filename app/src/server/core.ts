@@ -8,7 +8,7 @@ import { setMeshGroup, type User } from "./users";
 import { db } from "./db";
 import { env } from "./env";
 import { MeshClient } from "./mesh";
-import { confirmOverlayDevice, deviceConfirmationExpired, openSessionsForDevice, overlayActive as deviceOverlayActive, setMaintenanceMode as setSessionMaintenanceMode } from "./overlay-store";
+import { clearExpiredMaintenanceMode, confirmOverlayDevice, deviceConfirmationExpired, maintenanceWindowExpired, openSessionsForDevice, overlayActive as deviceOverlayActive, setMaintenanceMode as setSessionMaintenanceMode } from "./overlay-store";
 import {
   cameraCaptureInfo,
   cameraDeviceBySecret,
@@ -416,7 +416,7 @@ class Core extends EventEmitter {
     if (!session) throw new UserError("This session has ended.", 410);
     this.pings.set(id, Date.now());
     const current = this.screens.get(id) ?? null;
-    const maintenance = session.maintenance_mode === 1;
+    const maintenance = session.maintenance_mode === 1 && !maintenanceWindowExpired(session, Date.now());
     if (!this.machine(userId, session.machine_id).operating_system?.includes("Windows")) return { screen: current, maintenance };
     const screen = await this.mesh.activeSession(session.device_id, current);
     if (screen === undefined) return { screen: current, maintenance }; // no answer: stay where we are
@@ -441,9 +441,11 @@ class Core extends EventEmitter {
 
   /**
    * Whether this device should show the local remote-maintenance overlay.
-   * `shown` means the companion has verified that the notice is actually on
-   * screen; only that confirms the server-side heartbeat. A session that stops
-   * being confirmed is revoked by sweep().
+   * Maintenance mode is a five-minute notice window; after it expires the
+   * overlay is hidden without ending the remote session. `shown` means the
+   * companion has verified that the notice is actually on screen; only that
+   * confirms the server-side heartbeat. A session that stops being confirmed
+   * inside the window is revoked by sweep().
    */
   overlayState(device: CameraDevice, shown: boolean): { active: boolean } {
     const active = deviceOverlayActive(db(), device);
@@ -452,8 +454,8 @@ class Core extends EventEmitter {
   }
 
   /**
-   * Called by the local maintenance overlay's End button. Closes every open
-   * remote session for this device's own machine (never another tenant's).
+   * Device-authenticated endpoint that closes every open remote session for
+   * this device's own machine (never another tenant's).
    */
   async endDeviceSessions(device: CameraDevice): Promise<number> {
     const sessions = openSessionsForDevice(db(), device);
@@ -505,6 +507,7 @@ class Core extends EventEmitter {
     this.sweeping = true;
     try {
       const now = Date.now();
+      clearExpiredMaintenanceMode(db(), now);
       for (const session of this.openSessions()) {
         if (session.expires_at <= now) {
           // MeshCentral enforces the same expiry itself, so this only updates our record.

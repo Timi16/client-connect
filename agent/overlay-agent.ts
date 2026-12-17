@@ -17,8 +17,9 @@
  *  - if the server cannot be reached for a short grace period, or the agent
  *    exits/crashes, the overlay hides and confirmation stops; the server then
  *    ends the session and removes the MeshCentral share;
- *  - clicking End in the overlay writes an end-request file which this agent
- *    sends to POST /api/agent/overlay/end; the server ends the remote session.
+ *  - maintenance mode is a five-minute notice window enforced by the server;
+ *    when it expires the next poll returns active=false and the overlay hides
+ *    while the remote support session keeps running.
  */
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
@@ -70,7 +71,6 @@ const configPath = process.env.CC_OVERLAY_CONFIG ?? process.env.CC_CAMERA_CONFIG
   join(process.env.ProgramData ?? (process.platform === "win32" ? "C:\\ProgramData" : "/var/lib"), "ClientConnect", "camera-agent.json");
 const secretPath = join(dirname(configPath), "camera-secret");
 const leasePath = process.env.CC_OVERLAY_LEASE ?? join(dirname(configPath), "overlay-lease");
-const endRequestPath = process.env.CC_OVERLAY_END_REQUEST ?? join(dirname(configPath), "overlay-end-request");
 const readyPath = process.env.CC_OVERLAY_READY ?? join(dirname(configPath), "overlay-ready");
 const logPath = process.env.CC_OVERLAY_LOG;
 const overlayWindowScript = join(scriptDir, "overlay-window.ps1");
@@ -260,11 +260,10 @@ async function main(): Promise<void> {
     }
   }
 
-  // A new agent instance starts from a clean slate; an old request or lease
-  // must not affect the next remote session.
+  // A new agent instance starts from a clean slate; an old lease must not
+  // affect the next remote session.
   clearLease();
   clearReady();
-  try { rmSync(endRequestPath, { force: true }); } catch { /* best effort */ }
 
   const rawPoll = Number(process.env.CC_OVERLAY_POLL_MS);
   const pollMs = Number.isFinite(rawPoll) && rawPoll >= 250 ? Math.min(rawPoll, 60_000) : 2_000;
@@ -308,7 +307,6 @@ async function main(): Promise<void> {
       "-File", overlayWindowScript,
       "-ParentPid", String(process.pid),
       "-LeasePath", leasePath,
-      "-EndRequestPath", endRequestPath,
       "-ReadyPath", readyPath,
       "-LogPath", join(dirname(leasePath), "overlay.log"),
     ];
@@ -386,18 +384,6 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => { cleanup(); process.exit(0); });
 
   for (;;) {
-    // The local user's End button writes this file. Deliver it before checking
-    // active state, and keep retrying if the server is briefly unreachable.
-    if (existsSync(endRequestPath)) {
-      try {
-        const result = await api<{ ended: number }>("/api/agent/overlay/end", { method: "POST", body: "{}" });
-        rmSync(endRequestPath, { force: true });
-        log(`local user ended remote support (${result.ended} session(s))`);
-      } catch (error) {
-        log(`could not end remote support yet: ${(error as Error).message}`);
-      }
-    }
-
     try {
       const shown = overlay !== null && !overlay.stopping && overlayReady(Date.now());
       if (shown) overlayFailures = 0;
@@ -408,8 +394,7 @@ async function main(): Promise<void> {
         if (!overlay && Date.now() >= nextSpawnAt) spawnOverlay();
       } else {
         lastActiveConfirmed = 0;
-        stopOverlay("no active remote support session");
-        try { rmSync(endRequestPath, { force: true }); } catch { /* best effort */ }
+        stopOverlay("maintenance notice window ended or remote support session inactive");
       }
     } catch (error) {
       log(`poll failed: ${(error as Error).message}`);

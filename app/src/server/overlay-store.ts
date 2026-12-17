@@ -12,6 +12,27 @@ import type { CameraDevice } from "./camera-store.ts";
 /** How long a session may go without the device confirming a visible notice. */
 export const DEVICE_CONFIRM_TIMEOUT_MS = 30_000;
 
+/** How long the local maintenance notice stays up after Maintenance mode is switched on. */
+export const MAINTENANCE_WINDOW_MS = 5 * 60_000;
+
+/**
+ * True when the maintenance notice window for this session has already ended.
+ * The notice is a five-minute window; after that the session no longer shows
+ * the overlay and no longer needs device confirmation. Remote control itself
+ * continues until the operator or the ordinary session lifecycle ends it.
+ */
+export function maintenanceWindowExpired(
+  session: {
+    started_at: number;
+    maintenance_started_at?: number | null;
+  },
+  now: number,
+  windowMs = MAINTENANCE_WINDOW_MS,
+): boolean {
+  const started = session.maintenance_started_at ?? session.started_at;
+  return now - started >= windowMs;
+}
+
 /** True when this device's machine has an active, unexpired remote support session with maintenance mode on. */
 export function overlayActive(
   db: DatabaseSync,
@@ -25,7 +46,8 @@ export function overlayActive(
       AND m.enrollment = 'approved'
       AND s.status = 'active' AND s.ended_at IS NULL AND s.expires_at > ?
       AND s.maintenance_mode = 1
-    LIMIT 1`).get(device.machine_id, device.user_id, now);
+      AND coalesce(s.maintenance_started_at, s.started_at) + ? > ?
+    LIMIT 1`).get(device.machine_id, device.user_id, now, MAINTENANCE_WINDOW_MS, now);
   return row !== undefined;
 }
 
@@ -66,21 +88,23 @@ export function confirmOverlayDevice(
     WHERE machine_id = ?
       AND status = 'active' AND ended_at IS NULL AND expires_at > ?
       AND maintenance_mode = 1
+      AND coalesce(maintenance_started_at, started_at) + ? > ?
       AND EXISTS (
         SELECT 1 FROM machines m
         WHERE m.id = remote_sessions.machine_id
           AND m.user_id = ? AND m.enrollment = 'approved'
-      )`).run(now, device.machine_id, now, device.user_id);
+      )`).run(now, device.machine_id, now, MAINTENANCE_WINDOW_MS, now, device.user_id);
   return Number(result.changes);
 }
 
 /**
- * True when maintenance mode is on and the device has gone too long without
- * confirming a visible notice. Before the first confirmation, the clock starts
- * at session start (or when maintenance mode was enabled) so an offline or
- * broken overlay companion cannot leave remote control running indefinitely.
- * Missing confirmation uses the same timeout; expiry is enforced separately.
- * With maintenance mode off, no heartbeat is required.
+ * True when maintenance mode is on inside its five-minute notice window and
+ * the device has gone too long without confirming a visible notice. Before the
+ * first confirmation, the clock starts at session start (or when maintenance
+ * mode was enabled) so an offline or broken overlay companion cannot leave
+ * remote control running indefinitely. Missing confirmation uses the same
+ * timeout; session expiry is enforced separately. With maintenance mode off,
+ * or once the five-minute notice window has ended, no heartbeat is required.
  */
 export function deviceConfirmationExpired(
   session: {
@@ -93,8 +117,28 @@ export function deviceConfirmationExpired(
   timeoutMs = DEVICE_CONFIRM_TIMEOUT_MS,
 ): boolean {
   if (!session.maintenance_mode) return false;
+  // Once the five-minute notice window ends, the notice is gone and no
+  // heartbeat is required; keep the remote session alive.
+  if (maintenanceWindowExpired(session, now)) return false;
   const lastConfirmed = session.device_confirmed_at ?? session.maintenance_started_at ?? session.started_at;
   return now - lastConfirmed > timeoutMs;
+}
+
+/**
+ * Clears maintenance mode whose five-minute notice window has ended, so the
+ * dashboard toggle and ping state reflect that the notice is no longer shown.
+ */
+export function clearExpiredMaintenanceMode(
+  db: DatabaseSync,
+  now = Date.now(),
+  windowMs = MAINTENANCE_WINDOW_MS,
+): number {
+  const result = db.prepare(`
+    UPDATE remote_sessions
+    SET maintenance_mode = 0, maintenance_started_at = NULL, device_confirmed_at = NULL
+    WHERE maintenance_mode = 1
+      AND coalesce(maintenance_started_at, started_at) + ? <= ?`).run(windowMs, now);
+  return Number(result.changes);
 }
 
 /** Open remote sessions for this device's machine, scoped to the device's tenant. */

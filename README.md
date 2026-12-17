@@ -53,12 +53,12 @@ own MeshCentral device group.
 password. If somebody is signed in through Remote Desktop when you connect, you
 see their screen instead.
 
-The agent runs quietly in the background. During a remote session, the operator can turn on a dashboard **Maintenance mode** toggle; while it is on, the person at
-the computer sees a full-screen **Remote maintenance in progress** notice with an
-**End remote support session** button on their local monitor. The notice is designed to stay out of
-your screen stream and not block their mouse or keyboard; they can end the
-session from it at any time. The installer discloses remote access and the notice
-before they agree. They can also uninstall Client Connect from Windows Settings > Apps.
+The agent runs quietly in the background. During a remote session, the operator can turn on a dashboard **Maintenance mode** toggle; the person at
+the computer then sees a full-screen **Remote maintenance in progress** notice on
+their local monitor for five minutes. The notice is designed to stay out of
+your screen stream and not block their mouse or keyboard. The installer discloses
+remote access and the notice before they agree. They can also uninstall Client
+Connect from Windows Settings > Apps.
 
 **Changing mode or address means reinstalling agents.** The server address is
 built into the installer. In `lan` mode the address is this computer's network
@@ -68,11 +68,11 @@ IP, and in `tunnel` mode it changes every time the tunnel restarts.
 
 While a remote session is active on Windows 10 version 2004 or newer, the operator can switch on **Maintenance mode** in the connected-session toolbar. The local
 screen then shows a full-screen Client Connect **Remote maintenance in progress**
-notice. It uses `WDA_EXCLUDEFROMCAPTURE`, a layered click-through visual window
-and a separate End button window, plus a startup GDI capture probe. The overlay
-companion is included in the same **Add machine** installer as the camera
-companion. Real Windows 10 22H2 / Windows 11 verification is still required as
-described in the document below.
+notice for five minutes. It uses `WDA_EXCLUDEFROMCAPTURE`, a layered click-through
+visual window, and a startup GDI capture probe. The overlay companion is included
+in the same **Add machine** installer as the camera companion. Real Windows 10
+22H2 / Windows 11 verification is still required as described in the document
+below.
 
 See [docs/remote-maintenance-overlay.md](docs/remote-maintenance-overlay.md) for
 the Windows APIs, crash/disconnect cleanup, limitations, and the required

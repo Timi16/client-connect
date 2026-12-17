@@ -5,8 +5,11 @@ import { SCHEMA } from "./schema.ts";
 import { registerCameraDevice } from "./camera-store.ts";
 import {
   DEVICE_CONFIRM_TIMEOUT_MS,
+  MAINTENANCE_WINDOW_MS,
+  clearExpiredMaintenanceMode,
   confirmOverlayDevice,
   deviceConfirmationExpired,
+  maintenanceWindowExpired,
   openSessionsForDevice,
   overlayActive,
   setMaintenanceMode,
@@ -172,6 +175,40 @@ test("device confirmation is required in maintenance mode and expires from the l
   const confirmed = { started_at: START, device_confirmed_at: START + 10_000, maintenance_mode: 1 };
   assert.equal(deviceConfirmationExpired(confirmed, START + 10_000 + DEVICE_CONFIRM_TIMEOUT_MS), false);
   assert.equal(deviceConfirmationExpired(confirmed, START + 10_000 + DEVICE_CONFIRM_TIMEOUT_MS + 1), true);
+});
+
+test("maintenance notice is a five-minute window and then lets the session continue", () => {
+  const { db, one } = setup();
+  const enabledAt = START + 10_000;
+  addRemoteSession(db, "s1", "m1", {
+    expiresAt: START + 30 * 60_000,
+    maintenanceMode: 1,
+    maintenanceStartedAt: enabledAt,
+  });
+
+  assert.equal(overlayActive(db, one, enabledAt), true);
+  assert.equal(overlayActive(db, one, enabledAt + MAINTENANCE_WINDOW_MS - 1), true);
+  assert.equal(maintenanceWindowExpired({ started_at: START, maintenance_started_at: enabledAt }, enabledAt + MAINTENANCE_WINDOW_MS - 1), false);
+
+  // At five minutes the notice is no longer active, but the session must not
+  // be ended for missing confirmation after the window is over.
+  const afterWindow = enabledAt + MAINTENANCE_WINDOW_MS;
+  assert.equal(overlayActive(db, one, afterWindow), false);
+  assert.equal(maintenanceWindowExpired({ started_at: START, maintenance_started_at: enabledAt }, afterWindow), true);
+  assert.equal(deviceConfirmationExpired({
+    started_at: START,
+    device_confirmed_at: null,
+    maintenance_mode: 1,
+    maintenance_started_at: enabledAt,
+  }, afterWindow + DEVICE_CONFIRM_TIMEOUT_MS + 1), false);
+
+  // A late confirmation cannot revive maintenance mode after the window.
+  assert.equal(confirmOverlayDevice(db, one, afterWindow), 0);
+  assert.equal(clearExpiredMaintenanceMode(db, afterWindow), 1);
+  const cleared = maintenanceState(db, "s1");
+  assert.equal(cleared?.maintenance_mode, 0);
+  assert.equal(cleared?.maintenance_started_at, null);
+  assert.equal(confirmedAt(db, "s1"), null);
 });
 
 test("setMaintenanceMode toggles only the owner's active session and resets the confirmation clock", () => {
