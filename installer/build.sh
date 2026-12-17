@@ -73,6 +73,7 @@ cp /agent/camera-agent.ts camera-agent.ts
 [ -f /agent/overlay-agent.ts ] || fail "The overlay companion (agent/overlay-agent.ts) is missing."
 [ -f /agent/overlay-window.ps1 ] || fail "The overlay window (agent/overlay-window.ps1) is missing."
 [ -f overlay-agent.vbs ] || fail "The overlay launcher (installer/overlay-agent.vbs) is missing."
+[ -f overlay-install.ps1 ] || fail "The overlay installer (installer/overlay-install.ps1) is missing."
 cp /agent/overlay-agent.ts overlay-agent.ts
 cp /agent/overlay-window.ps1 overlay-window.ps1
 # Mark the folder as an ES module so Node runs the TypeScript source directly.

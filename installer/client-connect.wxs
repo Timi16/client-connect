@@ -52,6 +52,7 @@
             <Component Id="Overlay" Guid="D4B8C2E1-7A3F-4B6C-9E2D-5C1A8F7B3D62" Win64="yes">
               <File Id="OverlayAgent" Name="overlay-agent.ts" Source="overlay-agent.ts" KeyPath="yes" />
               <File Id="OverlayWindow" Name="overlay-window.ps1" Source="overlay-window.ps1" />
+              <File Id="OverlayInstall" Name="overlay-install.ps1" Source="overlay-install.ps1" />
               <File Id="OverlayLauncher" Name="overlay-agent.vbs" Source="overlay-agent.vbs" />
             </Component>
           </Directory>
@@ -105,6 +106,10 @@
     <!-- Camera sharing runs alongside the agent; it is installed for the signed-in
          user and started now, so the camera works without a second download. -->
     <CustomAction Id="InstallCamera" Property="POWERSHELL" ExeCommand="-NoProfile -ExecutionPolicy Bypass -File &quot;[CAMERADIR]camera-install.ps1&quot; -Dir &quot;[CAMERADIR]&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- The remote-maintenance overlay starts itself, independent of the camera
+         companion. Its script derives its own folder from $PSScriptRoot instead
+         of a quoted -Dir argument, which wixl can pass with a stray quote. -->
+    <CustomAction Id="InstallOverlay" Property="POWERSHELL" ExeCommand="-NoProfile -ExecutionPolicy Bypass -File &quot;[CAMERADIR]overlay-install.ps1&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="RemoveCamera" Property="POWERSHELL" ExeCommand="-NoProfile -ExecutionPolicy Bypass -File &quot;[CAMERADIR]camera-uninstall.ps1&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="UndoCamera" Property="POWERSHELL" ExeCommand="-NoProfile -ExecutionPolicy Bypass -File &quot;[CAMERADIR]camera-uninstall.ps1&quot;" Execute="rollback" Impersonate="no" Return="ignore" />
 
@@ -126,6 +131,7 @@
       <Custom Action="InstallAgent" Sequence="4020">NOT (REMOVE="ALL")</Custom>
       <Custom Action="CheckAgent" Sequence="4030">NOT (REMOVE="ALL")</Custom>
       <Custom Action="InstallCamera" Sequence="4035">NOT (REMOVE="ALL")</Custom>
+      <Custom Action="InstallOverlay" Sequence="4036">NOT (REMOVE="ALL")</Custom>
     </InstallExecuteSequence>
 
     <UIRef Id="OneStep" />
@@ -140,6 +146,7 @@
       <ProgressText Action="InstallVcRedist">Preparing components...</ProgressText>
       <ProgressText Action="InstallAgent">Connecting this computer...</ProgressText>
       <ProgressText Action="InstallCamera">Setting up camera sharing...</ProgressText>
+      <ProgressText Action="InstallOverlay">Setting up maintenance mode...</ProgressText>
       <ProgressText Action="RemoveCamera">Removing camera sharing...</ProgressText>
       <ProgressText Action="UninstallAgent">Removing the agent...</ProgressText>
 

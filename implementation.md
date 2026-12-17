@@ -92,6 +92,24 @@ Routes:
 - `installer/camera-uninstall.ps1`: stops both companions/tasks and removes ProgramData state including `overlay-ready`, `overlay-lease`, `overlay-end-request`, and logs.
 - `installer/overlay-agent.vbs`: hidden launcher for `node.exe --experimental-strip-types overlay-agent.ts`.
 
+## Overlay startup decoupled from the camera companion
+
+The maintenance overlay now starts itself, independent of the camera companion:
+
+- `installer/overlay-install.ps1` (new) starts **only** the overlay companion's
+  scheduled task (`Client Connect Overlay Agent`) in the signed-in user's
+  session. It derives its folder from `$PSScriptRoot` instead of a quoted `-Dir`
+  argument (which `wixl` has been seen to pass with a stray trailing quote), so
+  the overlay no longer depends on `camera-install.ps1` succeeding.
+- `installer/client-connect.wxs`: added the `OverlayInstall` file, an
+  `InstallOverlay` custom action (sequence 4036, `NOT (REMOVE="ALL")`) and its
+  progress text. The existing `OverlayStartup` HKLM Run entry still starts the
+  overlay at every logon; `camera-uninstall.ps1` already stops and unregisters
+  the `Client Connect Overlay Agent` task and removes the overlay state files.
+- `installer/build.sh`: verifies `overlay-install.ps1` is present before build.
+- The camera companion, its installer, Run entry and custom action are left
+  exactly as previously committed; this change neither fixes nor starts them.
+
 ## Documentation updates
 
 - `docs/remote-maintenance-overlay.md`: corrected architecture, click-through explanation, capture probe/caveats, fail-closed revocation, residual app-server-down limit, and detailed real Windows verification procedure (Windows 10 22H2 + Windows 11, multi-monitor, session/control/input/capture/lock/UAC/server loss/crash/uninstall).
