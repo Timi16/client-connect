@@ -9,6 +9,7 @@ import {
   deviceConfirmationExpired,
   openSessionsForDevice,
   overlayActive,
+  setMaintenanceMode,
 } from "./overlay-store.ts";
 
 const START = 1_700_000_000_000;
@@ -36,11 +37,12 @@ function setup() {
 
 function addRemoteSession(db: DatabaseSync, id: string, machineId: string, overrides: {
   startedAt?: number; expiresAt?: number; endedAt?: number | null; status?: string;
-  deviceConfirmedAt?: number | null;
+  deviceConfirmedAt?: number | null; maintenanceMode?: number; maintenanceStartedAt?: number | null;
 } = {}) {
   db.prepare(`INSERT INTO remote_sessions
-    (id, machine_id, mesh_share_id, started_at, expires_at, ended_at, status, device_confirmed_at)
-    VALUES (?,?,?,?,?,?,?,?)`).run(
+    (id, machine_id, mesh_share_id, started_at, expires_at, ended_at, status, device_confirmed_at,
+     maintenance_mode, maintenance_started_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
     id,
     machineId,
     `share-${id}`,
@@ -49,6 +51,8 @@ function addRemoteSession(db: DatabaseSync, id: string, machineId: string, overr
     overrides.endedAt ?? null,
     overrides.status ?? "active",
     overrides.deviceConfirmedAt ?? null,
+    overrides.maintenanceMode ?? 0,
+    overrides.maintenanceStartedAt ?? null,
   );
 }
 
@@ -58,23 +62,30 @@ function confirmedAt(db: DatabaseSync, id: string): number | null {
   return row?.device_confirmed_at ?? null;
 }
 
+function maintenanceState(db: DatabaseSync, id: string): { maintenance_mode: number; maintenance_started_at: number | null } | undefined {
+  return db.prepare("SELECT maintenance_mode, maintenance_started_at FROM remote_sessions WHERE id = ?").get(id) as
+    { maintenance_mode: number; maintenance_started_at: number | null } | undefined;
+}
+
 test("overlay is inactive with no remote session", () => {
   const { db, one } = setup();
   assert.equal(overlayActive(db, one, START), false);
   assert.deepEqual(openSessionsForDevice(db, one), []);
 });
 
-test("overlay is active for an approved machine's live remote session", () => {
+test("overlay is inactive until the operator turns maintenance mode on", () => {
   const { db, one } = setup();
   addRemoteSession(db, "s1", "m1");
+  assert.equal(overlayActive(db, one, START + 1000), false);
+
+  addRemoteSession(db, "s2", "m1", { maintenanceMode: 1 });
   assert.equal(overlayActive(db, one, START + 1000), true);
-  assert.deepEqual(openSessionsForDevice(db, one).map((s) => s.id), ["s1"]);
 });
 
 test("overlay ignores ended and ending sessions", () => {
   const { db, one } = setup();
-  addRemoteSession(db, "ended", "m1", { status: "ended", endedAt: START + 10 });
-  addRemoteSession(db, "ending-but-open", "m1", { status: "ending" });
+  addRemoteSession(db, "ended", "m1", { status: "ended", endedAt: START + 10, maintenanceMode: 1 });
+  addRemoteSession(db, "ending-but-open", "m1", { status: "ending", maintenanceMode: 1 });
   assert.equal(overlayActive(db, one, START + 1000), false);
 
   // The ending row is still open so a device End request can retry closing it.
@@ -83,17 +94,17 @@ test("overlay ignores ended and ending sessions", () => {
 
 test("overlay ignores expired sessions, including active rows past expiry", () => {
   const { db, one } = setup();
-  addRemoteSession(db, "expired", "m1", { status: "expired", expiresAt: START - 1, endedAt: START - 1 });
+  addRemoteSession(db, "expired", "m1", { status: "expired", expiresAt: START - 1, endedAt: START - 1, maintenanceMode: 1 });
   assert.equal(overlayActive(db, one, START), false);
 
   const { db: db2, one: one2 } = setup();
-  addRemoteSession(db2, "too-late", "m1", { status: "active", expiresAt: START - 1 });
+  addRemoteSession(db2, "too-late", "m1", { status: "active", expiresAt: START - 1, maintenanceMode: 1 });
   assert.equal(overlayActive(db2, one2, START), false);
 });
 
 test("overlay is inactive for a pending or revoked machine and never crosses tenants", () => {
   const { db, one } = setup();
-  addRemoteSession(db, "s1", "m1");
+  addRemoteSession(db, "s1", "m1", { maintenanceMode: 1 });
   // Another tenant's device cannot see m1's session.
   const two = registerCameraDevice(db, { userId: "u2", machineId: "m2", secret: "b".repeat(64), now: START });
   assert.equal(overlayActive(db, two, START), false);
@@ -118,18 +129,20 @@ test("openSessionsForDevice lists only open sessions for this machine and tenant
   assert.deepEqual(openSessionsForDevice(db, one).map((s) => s.id), ["s1", "s2"]);
 });
 
-test("confirmOverlayDevice records a heartbeat only for approved live sessions of this device", () => {
+test("confirmOverlayDevice records a heartbeat only for approved live maintenance sessions of this device", () => {
   const { db, one } = setup();
-  addRemoteSession(db, "live", "m1");
-  addRemoteSession(db, "ending", "m1", { status: "ending" });
-  addRemoteSession(db, "ended", "m1", { status: "ended", endedAt: START + 1 });
-  addRemoteSession(db, "expired", "m1", { expiresAt: START - 1 });
-  addRemoteSession(db, "other-tenant", "m2");
+  addRemoteSession(db, "live", "m1", { maintenanceMode: 1 });
+  addRemoteSession(db, "off", "m1", { maintenanceMode: 0 });
+  addRemoteSession(db, "ending", "m1", { status: "ending", maintenanceMode: 1 });
+  addRemoteSession(db, "ended", "m1", { status: "ended", endedAt: START + 1, maintenanceMode: 1 });
+  addRemoteSession(db, "expired", "m1", { expiresAt: START - 1, maintenanceMode: 1 });
+  addRemoteSession(db, "other-tenant", "m2", { maintenanceMode: 1 });
   const two = registerCameraDevice(db, { userId: "u2", machineId: "m2", secret: "b".repeat(64), now: START });
 
   const now = START + 5_000;
   assert.equal(confirmOverlayDevice(db, one, now), 1);
   assert.equal(confirmedAt(db, "live"), now);
+  assert.equal(confirmedAt(db, "off"), null);
   assert.equal(confirmedAt(db, "ending"), null);
   assert.equal(confirmedAt(db, "ended"), null);
   assert.equal(confirmedAt(db, "expired"), null);
@@ -146,11 +159,39 @@ test("confirmOverlayDevice records a heartbeat only for approved live sessions o
   assert.equal(confirmedAt(db, "live"), now);
 });
 
-test("device confirmation expires from the last confirmation or session start", () => {
-  assert.equal(deviceConfirmationExpired({ started_at: START, device_confirmed_at: null }, START + DEVICE_CONFIRM_TIMEOUT_MS), false);
-  assert.equal(deviceConfirmationExpired({ started_at: START, device_confirmed_at: null }, START + DEVICE_CONFIRM_TIMEOUT_MS + 1), true);
+test("device confirmation is required in maintenance mode and expires from the last confirmation or start", () => {
+  assert.equal(deviceConfirmationExpired({ started_at: START, device_confirmed_at: null, maintenance_mode: 0 }, START + 1_000_000), false);
 
-  const confirmed = { started_at: START, device_confirmed_at: START + 10_000 };
+  assert.equal(deviceConfirmationExpired({ started_at: START, device_confirmed_at: null, maintenance_mode: 1 }, START + DEVICE_CONFIRM_TIMEOUT_MS), false);
+  assert.equal(deviceConfirmationExpired({ started_at: START, device_confirmed_at: null, maintenance_mode: 1 }, START + DEVICE_CONFIRM_TIMEOUT_MS + 1), true);
+
+  const enabled = { started_at: START - 100_000, maintenance_started_at: START, maintenance_mode: 1 };
+  assert.equal(deviceConfirmationExpired(enabled, START + DEVICE_CONFIRM_TIMEOUT_MS), false);
+  assert.equal(deviceConfirmationExpired(enabled, START + DEVICE_CONFIRM_TIMEOUT_MS + 1), true);
+
+  const confirmed = { started_at: START, device_confirmed_at: START + 10_000, maintenance_mode: 1 };
   assert.equal(deviceConfirmationExpired(confirmed, START + 10_000 + DEVICE_CONFIRM_TIMEOUT_MS), false);
   assert.equal(deviceConfirmationExpired(confirmed, START + 10_000 + DEVICE_CONFIRM_TIMEOUT_MS + 1), true);
+});
+
+test("setMaintenanceMode toggles only the owner's active session and resets the confirmation clock", () => {
+  const { db } = setup();
+  addRemoteSession(db, "s1", "m1", { deviceConfirmedAt: START + 500 });
+  addRemoteSession(db, "ended", "m1", { status: "ended", endedAt: START + 1 });
+
+  const now = START + 10_000;
+  assert.equal(setMaintenanceMode(db, "u2", "s1", true, now), false);
+  assert.equal(maintenanceState(db, "s1")?.maintenance_mode, 0);
+  assert.equal(setMaintenanceMode(db, "u1", "ended", true, now), false);
+  assert.equal(setMaintenanceMode(db, "u1", "s1", true, now), true);
+  const on = maintenanceState(db, "s1");
+  assert.equal(on?.maintenance_mode, 1);
+  assert.equal(on?.maintenance_started_at, now);
+  assert.equal(confirmedAt(db, "s1"), null);
+
+  assert.equal(setMaintenanceMode(db, "u1", "s1", false, now + 1000), true);
+  const off = maintenanceState(db, "s1");
+  assert.equal(off?.maintenance_mode, 0);
+  assert.equal(off?.maintenance_started_at, null);
+  assert.equal(confirmedAt(db, "s1"), null);
 });

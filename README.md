@@ -53,9 +53,9 @@ own MeshCentral device group.
 password. If somebody is signed in through Remote Desktop when you connect, you
 see their screen instead.
 
-The agent runs quietly in the background. While you are connected, the person at
+The agent runs quietly in the background. During a remote session, the operator can turn on a dashboard **Maintenance mode** toggle; while it is on, the person at
 the computer sees a full-screen **Remote maintenance in progress** notice with an
-**End remote support session** button. The notice is designed to stay out of
+**End remote support session** button on their local monitor. The notice is designed to stay out of
 your screen stream and not block their mouse or keyboard; they can end the
 session from it at any time. The installer discloses remote access and the notice
 before they agree. They can also uninstall Client Connect from Windows Settings > Apps.
@@ -66,8 +66,8 @@ IP, and in `tunnel` mode it changes every time the tunnel restarts.
 
 ## Remote maintenance notice
 
-While a remote session is active on Windows 10 version 2004 or newer, the local
-screen shows a full-screen Client Connect **Remote maintenance in progress**
+While a remote session is active on Windows 10 version 2004 or newer, the operator can switch on **Maintenance mode** in the connected-session toolbar. The local
+screen then shows a full-screen Client Connect **Remote maintenance in progress**
 notice. It uses `WDA_EXCLUDEFROMCAPTURE`, a layered click-through visual window
 and a separate End button window, plus a startup GDI capture probe. The overlay
 companion is included in the same **Add machine** installer as the camera

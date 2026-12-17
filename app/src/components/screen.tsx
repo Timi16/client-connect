@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Maximize, MousePointer2Off, Unplug } from "lucide-react";
+import { Maximize, MousePointer2Off, Unplug, Wrench } from "lucide-react";
 import { displayName } from "@/components/machine-list";
 import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
 import { cursorMessage, effectiveHide, loadCursorPref, meshOrigin, saveCursorPref } from "@/lib/cursor";
 import type { Machine, StartedSession } from "@/lib/types";
 
@@ -50,8 +51,27 @@ function Live({ machine, session, onDisconnect }: { machine: Machine; session: S
   // postMessage and meshcentral/web/custom.js toggles the style inside the sharing page.
   const [hideCursor, setHideCursor] = useState(() => loadCursorPref(typeof window !== "undefined" ? window.localStorage : null));
   const [focused, setFocused] = useState(() => (typeof document !== "undefined" ? document.hasFocus() : true));
+  const [maintenance, setMaintenance] = useState(session.maintenance);
+  const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const [maintenanceError, setMaintenanceError] = useState("");
   const origin = meshOrigin(session.url);
   const effective = effectiveHide(hideCursor, focused);
+
+  useEffect(() => { setMaintenance(session.maintenance); }, [session.maintenance]);
+
+  async function toggleMaintenance() {
+    const next = !maintenance;
+    setMaintenanceBusy(true);
+    setMaintenanceError("");
+    try {
+      const result = await api<{ maintenance: boolean }>("PATCH", `/api/sessions/${session.id}`, { maintenance: next });
+      setMaintenance(result.maintenance);
+    } catch (error) {
+      setMaintenanceError((error as Error).message);
+    } finally {
+      setMaintenanceBusy(false);
+    }
+  }
 
   const applyCursor = useCallback((hide: boolean) => {
     frame.current?.contentWindow?.postMessage(cursorMessage(hide), origin);
@@ -92,7 +112,12 @@ function Live({ machine, session, onDisconnect }: { machine: Machine; session: S
         <span className="lamp !shadow-none" data-state={online ? "online" : "unknown"} />
         <h2 className="truncate font-label text-lg leading-none font-semibold">{displayName(machine)}</h2>
         {online ? <Elapsed /> : <span role="status" className="text-sm text-white/70">Lost contact. The screen reopens when the machine is back.</span>}
+        {maintenanceError && <span role="alert" className="text-sm text-red-300">{maintenanceError}</span>}
         <div className="ml-auto flex gap-2">
+          <Button size="sm" variant="outline" className={`${dark} ${maintenance ? "!bg-white/20 ring-1 ring-white/50" : ""}`}
+            aria-pressed={maintenance} disabled={!online || maintenanceBusy}
+            title="Show the maintenance notice on the remote computer's physical screen. It stays out of your remote view."
+            onClick={() => void toggleMaintenance()}><Wrench aria-hidden />{maintenance ? "Maintenance mode on" : "Maintenance mode"}</Button>
           <Button size="sm" variant="outline" className={dark} aria-pressed={hideCursor} title="Hide your own mouse cursor over the remote screen. Does not affect the remote computer." onClick={toggleCursor}><MousePointer2Off aria-hidden />{hideCursor ? "Show cursor" : "Hide cursor"}</Button>
           <Button size="sm" variant="outline" className={dark} disabled={!online} onClick={() => frame.current?.requestFullscreen().catch(() => {})}><Maximize aria-hidden />Full screen</Button>
           <Button size="sm" variant="outline" className={dark} onClick={onDisconnect}><Unplug aria-hidden />End session</Button>

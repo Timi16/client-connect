@@ -54,7 +54,7 @@ Section 11 lists what has been tested and what has not.
 - **Activity:** the user's live sessions, with an end control, and their session history.
 - **Viewer:** the iframe, plus connect, end session, switch machine, and a local-only **Hide cursor** toggle for the operator's mouse over the remote screen.
 - **Camera:** an administrator-started webcam session; the device companion opens the capture page without a local approval prompt. Windows privacy and the camera indicator still apply. See `docs/camera-sharing.md`.
-- **Remote maintenance overlay:** while an authorized remote session is active, a full-screen layered click-through WPF visual window shows the maintenance notice and a separate non-layered End button window sits on its primary monitor. Both call `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`, and the visual window has a startup GDI BitBlt capture probe. Device confirmation keeps the session alive; stale confirmation or loss of approval ends the session by removing the MeshCentral share. Real Windows verification is still required; see `docs/remote-maintenance-overlay.md`.
+- **Remote maintenance overlay:** while an authorized remote session is active, the operator can toggle **Maintenance mode** in the connected-session toolbar. The local Windows desktop then shows a full-screen layered click-through WPF visual notice and a separate non-layered End button window on its primary monitor. Both call `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`, and the visual window has a startup GDI BitBlt capture probe. Device confirmation is required while maintenance mode is on; stale confirmation or loss of approval ends the session by removing the MeshCentral share. Real Windows verification is still required; see `docs/remote-maintenance-overlay.md`.
 - **Mesh client:** a single long-lived WebSocket, started with the server, shared across all tenants. It reconnects with backoff. While it is down, machines show as **unknown**, not offline.
 - **Live updates:** server-sent events from the app to the dashboard, per tenant.
 
@@ -75,7 +75,7 @@ The app must run as one process, because it holds the MeshCentral connection and
 | `POST /api/camera-sessions/:id/offer`, `GET .../signal` | WebRTC signalling for the viewer |
 | `POST /api/agent/register`, `GET /api/agent/camera/requests` | Camera companion registration and polling |
 | `POST /api/agent/camera/:id/{claim,end}` | Claim an administrator-started session and get its capture URL; device-authenticated |
-| `GET /api/agent/overlay`, `POST /api/agent/overlay/end` | Local maintenance overlay state poll and End button; device-authenticated |
+| `GET /api/agent/overlay`, `POST /api/agent/overlay/end` | Local maintenance overlay state poll and End button; device-authenticated. The dashboard's **Maintenance mode** toggle uses `PATCH /api/sessions/:id` (`{ maintenance }`). |
 | `GET/DELETE /api/camera/capture/:token` | Device capture page; session token is its credential |
 | `POST /api/installer` | Build (if needed) and return this tenant's installer links |
 | `GET /api/activity` | The user's live sessions and history |
@@ -162,7 +162,7 @@ The viewer connects once and does not retry by itself. The dashboard reopens the
 1. The user clicks a machine. The app checks the session, that the machine belongs to this user, and that it is approved and online.
 2. The app sends `createDeviceShareLink` with desktop only, an expiry, and the consent flags.
 3. The app stores the session and returns the share URL.
-4. The browser loads the URL in the iframe. MeshCentral's own consent flags are 0, so no MeshCentral notification or privacy bar is added. When the device companion is installed on Windows 10 2004+/11, the local user should see the Client Connect full-screen remote-maintenance notice instead, with an End button; the notice uses `WDA_EXCLUDEFROMCAPTURE` and is intended to be excluded from the operator's capture. Real Windows verification is required; see `docs/remote-maintenance-overlay.md`. The owner agreed to remote access at install.
+4. The browser loads the URL in the iframe. MeshCentral's own consent flags are 0, so no MeshCentral notification or privacy bar is added. When the device companion is installed on Windows 10 2004+/11 and the operator switches on **Maintenance mode**, the local user should see the Client Connect full-screen remote-maintenance notice on the remote PC's physical monitor, with an End button; the notice uses `WDA_EXCLUDEFROMCAPTURE` and is intended to be excluded from the operator's capture. Real Windows verification is required; see `docs/remote-maintenance-overlay.md`. The owner agreed to remote access at install.
 
 **Ending a session**
 

@@ -42,23 +42,27 @@ Schema / migration:
 
 `app/src/server/overlay-store.ts`:
 
-- `overlayActive(db, device, now)` (approved machine, active/unexpired, ended_at null, tenant-scoped).
-- `confirmOverlayDevice(db, device, now)` updates `device_confirmed_at` only for that device's approved machine's active/unexpired sessions.
-- `deviceConfirmationExpired(session, now, timeoutMs = 30_000)` uses `device_confirmed_at ?? started_at`.
+- `overlayActive(db, device, now)` (approved machine, active/unexpired, `maintenance_mode=1`, ended_at null, tenant-scoped).
+- `setMaintenanceMode(db, userId, sessionId, enabled, now)` toggles the owner's active session, resets `maintenance_started_at`, and clears `device_confirmed_at`.
+- `confirmOverlayDevice(db, device, now)` updates `device_confirmed_at` only for that device's approved machine's active/unexpired sessions with maintenance mode on.
+- `deviceConfirmationExpired(session, now, timeoutMs = 30_000)` returns false when maintenance mode is off; otherwise uses `device_confirmed_at ?? maintenance_started_at ?? started_at`.
 - `openSessionsForDevice` unchanged (device+tenant scoped open sessions).
 
 `app/src/server/core.ts`:
 
 - `Core.overlayState(device, shown)` returns `{ active }`; only `shown=true` updates the heartbeat.
+- `Core.startSession` returns `maintenance: false`; `Core.ping` returns current `maintenance`; `Core.setMaintenanceMode(userId, id, enabled)` validates ownership/live session and toggles the notice.
+- Dashboard connected-session toolbar has a **Maintenance mode** button (calls `PATCH /api/sessions/:id`); only the operator sees it and the notice still never appears in the operator stream.
 - `Core.updateMachine(...)` is now async: un-approving a machine (any enrollment other than `approved`) closes camera sessions and ends open remote sessions.
-- `Core.sweep()` revokes remote control itself. For each open session it checks `machine.enrollment !== 'approved'` and `deviceConfirmationExpired(session, now)` against the 30-second timeout (measured from `device_confirmed_at`, or `started_at` before the first confirmation). On loss of approval or confirmation it immediately marks the row `status='ending'` even when MeshCentral is disconnected, so the session can no longer appear active or be confirmed; when MeshCentral is connected it then awaits `endSession()` → `MeshClient.removeShare()`. If removal cannot complete, the row stays `ending` and the existing sweep retries. It still handles expiry, stale viewer pings, and `ending` retry.
+- `Core.sweep()` revokes remote control itself. For each open session it checks `machine.enrollment !== 'approved'` and, only when `maintenance_mode=1`, `deviceConfirmationExpired(session, now)` against the 30-second timeout (measured from `device_confirmed_at`, `maintenance_started_at`, or `started_at`). On loss of approval or confirmation it immediately marks the row `status='ending'` even when MeshCentral is disconnected, so the session can no longer appear active or be confirmed; when MeshCentral is connected it then awaits `endSession()` → `MeshClient.removeShare()`. If removal cannot complete, the row stays `ending` and the existing sweep retries. It still handles expiry, stale viewer pings, and `ending` retry.
 - `Core.revoke` ends sessions; `Core.endSession` marks `ending`, awaits `MeshClient.removeShare`, restores the remote cursor, and only then marks `ended`/`expired` (or leaves `ending` for sweep retry if MeshCentral fails).
 - `MeshClient.removeShare` calls MeshCentral `removeDeviceShare`; in MeshCentral 1.3.2 this deletes the share and closes both sides of matching live relay sessions.
 
 Routes:
 
-- `GET /api/agent/overlay?shown=1` confirms heartbeat after the device has a verified-visible notice.
+- `GET /api/agent/overlay?shown=1` confirms heartbeat only while a session has maintenance mode on and the device has a verified-visible notice.
 - `POST /api/agent/overlay/end` ends this device's machine's sessions.
+- `PATCH /api/sessions/:id` with `{ maintenance: boolean }` toggles maintenance mode for the owner's active session; `POST /api/sessions/:id/ping` returns `{ screen, maintenance }`.
 - `PATCH /api/machines/:id` awaits the async `updateMachine`.
 
 ### 4. Agent and ready-marker protocol
@@ -103,12 +107,21 @@ Routes:
 
 ### Commands run (local environment)
 
-- `cd app && npm test` — 48 tests passed, 0 failed (includes new overlay heartbeat scoping/timeout and ready-marker freshness tests).
+- **Commands run (local environment)**
+
+- `cd app && npm test` — 49 tests passed, 0 failed (includes maintenance-mode toggle, heartbeat scoping/timeout, and ready-marker freshness tests).
 - `cd app && npx tsc --noEmit` — clean.
-- `cd app && npm run build` — succeeded; `/api/agent/overlay` and `/api/agent/overlay/end` compiled.
+- `cd app && npm run build` — succeeded; `/api/agent/overlay`, `/api/agent/overlay/end`, and `PATCH /api/sessions/[id]` compiled.
 - Installer MSI validated with `wixl` in the running installer container using the updated `overlay-window.ps1`, `overlay-agent.ts`, and installer scripts — `MSI_OK` (no `wixl.log` warnings/errors).
 - `npm run lint` — 3 pre-existing errors in `activity-view.tsx` / `add-machine.tsx` and warnings in unrelated files; no reported errors in changed files.
 - `pwsh` is not installed in this macOS environment, so `overlay-window.ps1` was **not** parsed or executed; these checks do **not** execute any Windows API or validate PowerShell syntax/UI behavior.
+
+### Dashboard Maintenance mode toggle (latest addition)
+
+- Added `remote_sessions.maintenance_mode` (default 0) and `maintenance_started_at` in `schema.ts` with migrations in `db.ts`.
+- Added `setMaintenanceMode` in `overlay-store.ts`; `overlayActive` and `confirmOverlayDevice` require `maintenance_mode=1`; confirmation timeout starts from `maintenance_started_at` when maintenance mode is switched on and is not enforced while it is off.
+- Added `PATCH /api/sessions/:id` (`{ maintenance: boolean }`) and included `maintenance` in `POST /api/sessions/:id/ping` and `StartedSession`.
+- Added a **Maintenance mode** toggle button to the connected-session toolbar in `screen.tsx`; it controls the remote PC's local notice without affecting the operator's view. Server-only change: no new MSI/Windows reinstall is needed for this toggle once the overlay companion from the previous MSI is installed.
 
 ### Latest correction pass (recorded for continuity)
 
@@ -124,6 +137,7 @@ All edits below are currently uncommitted:
 
 The following earlier claims are no longer made because they were incorrect or unverified:
 
+- **Against automatic notice**: the overlay now appears only when the operator turns on the dashboard **Maintenance mode** toggle during an active remote session (off by default). This is operator-controlled; turning it off hides the notice while leaving the remote session running.
 - `WM_NCHITTEST → HTTRANSPARENT` provides cross-process click-through — removed; replaced with layered `WS_EX_TRANSPARENT` visual + separate button window.
 - Server-unreachable locally only hides overlay — server now sweeps stale device confirmation and calls `removeShare`; residual total app-server outage bounded by MeshCentral share expiry.
 - WDA exclusion proven for MeshCentral capture — only API application + GDI BitBlt probe implemented; real Windows verification checklist is mandatory and still outstanding in this environment.

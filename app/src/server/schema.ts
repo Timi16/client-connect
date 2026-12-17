@@ -52,7 +52,12 @@ export const SCHEMA = `
     status TEXT NOT NULL CHECK (status IN ('active','ending','ended','expired')),
     -- Last time the device companion confirmed that a verified local
     -- maintenance notice was actually displayed for this session.
-    device_confirmed_at INTEGER
+    device_confirmed_at INTEGER,
+    -- Operator-controlled switch: show the local maintenance notice while
+    -- this session is connected. Off by default until toggled in the dashboard.
+    maintenance_mode INTEGER NOT NULL DEFAULT 0 CHECK (maintenance_mode IN (0,1)),
+    -- When maintenance mode was last switched on; anchors the confirmation timeout.
+    maintenance_started_at INTEGER
   ) STRICT;
 
   -- One installed camera agent per machine. The secret is generated on the

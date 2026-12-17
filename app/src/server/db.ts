@@ -18,6 +18,8 @@ function migrate(database: DatabaseSync) {
   addColumn(database, "machines", "user_id", "TEXT REFERENCES users(id) ON DELETE CASCADE");
   addColumn(database, "users", "sessions_valid_from", "INTEGER NOT NULL DEFAULT 0");
   addColumn(database, "remote_sessions", "device_confirmed_at", "INTEGER");
+  addColumn(database, "remote_sessions", "maintenance_mode", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(database, "remote_sessions", "maintenance_started_at", "INTEGER");
   database.exec("CREATE INDEX IF NOT EXISTS machines_by_user ON machines(user_id)");
 }
 

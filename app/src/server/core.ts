@@ -8,7 +8,7 @@ import { setMeshGroup, type User } from "./users";
 import { db } from "./db";
 import { env } from "./env";
 import { MeshClient } from "./mesh";
-import { confirmOverlayDevice, deviceConfirmationExpired, openSessionsForDevice, overlayActive as deviceOverlayActive } from "./overlay-store";
+import { confirmOverlayDevice, deviceConfirmationExpired, openSessionsForDevice, overlayActive as deviceOverlayActive, setMaintenanceMode as setSessionMaintenanceMode } from "./overlay-store";
 import {
   cameraCaptureInfo,
   cameraDeviceBySecret,
@@ -36,7 +36,7 @@ type MachineRow = Machine & { meshcentral_device_id: string; user_id: string };
 interface SessionRow {
   id: string; machine_id: string; mesh_share_id: string; started_at: number; expires_at: number;
   ended_at: number | null; status: string; device_id: string; enrollment: Enrollment;
-  device_confirmed_at: number | null;
+  device_confirmed_at: number | null; maintenance_mode: number; maintenance_started_at: number | null;
 }
 
 const PING_TIMEOUT = 2 * 60_000;
@@ -404,23 +404,33 @@ class Core extends EventEmitter {
         throw new UserError("This machine was just removed.", 403);
       }
       const url = new URL(share.url.pathname + share.url.search, env.viewerUrl).toString();
-      return { id, url, screen: screen ?? null, expiresAt };
+      return { id, url, screen: screen ?? null, expiresAt, maintenance: false };
     } finally {
       this.starting.delete(machineId);
     }
   }
 
   /** Keeps a session open, and says which Windows session to show now that people may have signed in or out. */
-  async ping(userId: string, id: string): Promise<{ screen: number | null }> {
+  async ping(userId: string, id: string): Promise<{ screen: number | null; maintenance: boolean }> {
     const [session] = this.openSessions("s.id = ? AND s.status = 'active' AND m.user_id = ?", id, userId);
     if (!session) throw new UserError("This session has ended.", 410);
     this.pings.set(id, Date.now());
     const current = this.screens.get(id) ?? null;
-    if (!this.machine(userId, session.machine_id).operating_system?.includes("Windows")) return { screen: current };
+    const maintenance = session.maintenance_mode === 1;
+    if (!this.machine(userId, session.machine_id).operating_system?.includes("Windows")) return { screen: current, maintenance };
     const screen = await this.mesh.activeSession(session.device_id, current);
-    if (screen === undefined) return { screen: current }; // no answer: stay where we are
+    if (screen === undefined) return { screen: current, maintenance }; // no answer: stay where we are
     if (this.pings.has(id)) this.screens.set(id, screen);
-    return { screen };
+    return { screen, maintenance };
+  }
+
+  /** Turns the remote PC's local maintenance notice on/off for one live session. */
+  setMaintenanceMode(userId: string, id: string, enabled: boolean): { maintenance: boolean } {
+    if (!setSessionMaintenanceMode(db(), userId, id, enabled)) {
+      throw new UserError("This session has ended.", 410);
+    }
+    this.changed();
+    return { maintenance: enabled };
   }
 
   /** Ends a session the user owns. Returns quietly if it is already gone. */

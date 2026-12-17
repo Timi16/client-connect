@@ -53,9 +53,10 @@ export function Console({ initial, installers, ready = true }: { initial: Snapsh
   useEffect(() => {
     if (!sessionId || !screenMachine) return;
     const timer = setInterval(() => {
-      api<{ screen: number | null }>("POST", `/api/sessions/${sessionId}/ping`).then(({ screen }) => {
-        setScreen((now) => now.kind === "live" && now.session.id === sessionId && now.session.screen !== screen
-          ? { ...now, session: { ...now.session, screen } } : now);
+      api<{ screen: number | null; maintenance: boolean }>("POST", `/api/sessions/${sessionId}/ping`).then(({ screen, maintenance }) => {
+        setScreen((now) => now.kind === "live" && now.session.id === sessionId &&
+          (now.session.screen !== screen || now.session.maintenance !== maintenance)
+          ? { ...now, session: { ...now.session, screen, maintenance } } : now);
       }).catch((error) => {
         if (error.status !== 410 || liveSession.current !== sessionId) return;
         liveSession.current = null;

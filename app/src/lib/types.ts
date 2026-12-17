@@ -42,4 +42,6 @@ export interface StartedSession {
   /** Windows session to show. Null is the console, the computer's normal screen. */
   screen: number | null;
   expiresAt: number;
+  /** Operator-controlled local maintenance notice on the remote PC. */
+  maintenance: boolean;
 }

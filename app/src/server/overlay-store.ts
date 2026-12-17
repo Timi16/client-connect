@@ -12,7 +12,7 @@ import type { CameraDevice } from "./camera-store.ts";
 /** How long a session may go without the device confirming a visible notice. */
 export const DEVICE_CONFIRM_TIMEOUT_MS = 30_000;
 
-/** True when this device's machine has an active, unexpired remote support session. */
+/** True when this device's machine has an active, unexpired remote support session with maintenance mode on. */
 export function overlayActive(
   db: DatabaseSync,
   device: Pick<CameraDevice, "machine_id" | "user_id">,
@@ -24,8 +24,30 @@ export function overlayActive(
     WHERE s.machine_id = ? AND m.user_id = ?
       AND m.enrollment = 'approved'
       AND s.status = 'active' AND s.ended_at IS NULL AND s.expires_at > ?
+      AND s.maintenance_mode = 1
     LIMIT 1`).get(device.machine_id, device.user_id, now);
   return row !== undefined;
+}
+
+/** Toggles maintenance mode for a live session the user owns. Returns false if there is no such session. */
+export function setMaintenanceMode(
+  db: DatabaseSync,
+  userId: string,
+  sessionId: string,
+  enabled: boolean,
+  now = Date.now(),
+): boolean {
+  const result = db.prepare(`
+    UPDATE remote_sessions
+    SET maintenance_mode = ?,
+        maintenance_started_at = ?,
+        device_confirmed_at = NULL
+    WHERE id = ? AND status = 'active' AND ended_at IS NULL AND expires_at > ?
+      AND EXISTS (
+        SELECT 1 FROM machines m
+        WHERE m.id = remote_sessions.machine_id AND m.user_id = ?
+      )`).run(enabled ? 1 : 0, enabled ? now : null, sessionId, now, userId);
+  return Number(result.changes) > 0;
 }
 
 /**
@@ -43,6 +65,7 @@ export function confirmOverlayDevice(
     SET device_confirmed_at = ?
     WHERE machine_id = ?
       AND status = 'active' AND ended_at IS NULL AND expires_at > ?
+      AND maintenance_mode = 1
       AND EXISTS (
         SELECT 1 FROM machines m
         WHERE m.id = remote_sessions.machine_id
@@ -52,17 +75,25 @@ export function confirmOverlayDevice(
 }
 
 /**
- * True when a session has gone too long without device confirmation. Before
- * the first confirmation, the clock starts at session start so an offline or
+ * True when maintenance mode is on and the device has gone too long without
+ * confirming a visible notice. Before the first confirmation, the clock starts
+ * at session start (or when maintenance mode was enabled) so an offline or
  * broken overlay companion cannot leave remote control running indefinitely.
  * Missing confirmation uses the same timeout; expiry is enforced separately.
+ * With maintenance mode off, no heartbeat is required.
  */
 export function deviceConfirmationExpired(
-  session: { started_at: number; device_confirmed_at?: number | null },
+  session: {
+    started_at: number;
+    device_confirmed_at?: number | null;
+    maintenance_mode?: number | boolean | null;
+    maintenance_started_at?: number | null;
+  },
   now: number,
   timeoutMs = DEVICE_CONFIRM_TIMEOUT_MS,
 ): boolean {
-  const lastConfirmed = session.device_confirmed_at ?? session.started_at;
+  if (!session.maintenance_mode) return false;
+  const lastConfirmed = session.device_confirmed_at ?? session.maintenance_started_at ?? session.started_at;
   return now - lastConfirmed > timeoutMs;
 }
 
