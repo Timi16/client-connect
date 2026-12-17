@@ -53,14 +53,30 @@ own MeshCentral device group.
 password. If somebody is signed in through Remote Desktop when you connect, you
 see their screen instead.
 
-The agent runs quietly in the background. The person at the computer sees nothing
-while you are connected, so the install screen tells them plainly, before they
-agree, that you can watch and control it at any time without warning. They can
-uninstall it from Windows Settings > Apps at any time.
+The agent runs quietly in the background. While you are connected, the person at
+the computer sees a full-screen **Remote maintenance in progress** notice with an
+**End remote support session** button. The notice is designed to stay out of
+your screen stream and not block their mouse or keyboard; they can end the
+session from it at any time. The installer discloses remote access and the notice
+before they agree. They can also uninstall Client Connect from Windows Settings > Apps.
 
 **Changing mode or address means reinstalling agents.** The server address is
 built into the installer. In `lan` mode the address is this computer's network
 IP, and in `tunnel` mode it changes every time the tunnel restarts.
+
+## Remote maintenance notice
+
+While a remote session is active on Windows 10 version 2004 or newer, the local
+screen shows a full-screen Client Connect **Remote maintenance in progress**
+notice. It uses `WDA_EXCLUDEFROMCAPTURE`, a layered click-through visual window
+and a separate End button window, plus a startup GDI capture probe. The overlay
+companion is included in the same **Add machine** installer as the camera
+companion. Real Windows 10 22H2 / Windows 11 verification is still required as
+described in the document below.
+
+See [docs/remote-maintenance-overlay.md](docs/remote-maintenance-overlay.md) for
+the Windows APIs, crash/disconnect cleanup, limitations, and the required
+real-Windows test procedure.
 
 ## Camera sharing
 

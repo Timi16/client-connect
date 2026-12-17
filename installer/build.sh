@@ -70,6 +70,11 @@ head -c 2 node.exe | grep -q "MZ" || fail "node.exe is not a Windows executable.
 [ -f /agent/camera-agent.ts ] || fail "The camera companion (agent/camera-agent.ts) is missing."
 [ -f camera-agent.vbs ] || fail "The camera launcher (installer/camera-agent.vbs) is missing."
 cp /agent/camera-agent.ts camera-agent.ts
+[ -f /agent/overlay-agent.ts ] || fail "The overlay companion (agent/overlay-agent.ts) is missing."
+[ -f /agent/overlay-window.ps1 ] || fail "The overlay window (agent/overlay-window.ps1) is missing."
+[ -f overlay-agent.vbs ] || fail "The overlay launcher (installer/overlay-agent.vbs) is missing."
+cp /agent/overlay-agent.ts overlay-agent.ts
+cp /agent/overlay-window.ps1 overlay-window.ps1
 # Mark the folder as an ES module so Node runs the TypeScript source directly.
 printf '{"type":"module"}\n' > package.json
 # The MSI is already per-tenant and served under the tenant token, so embedding
@@ -89,4 +94,4 @@ wixl -a x64 --ext ui -D Version="$VERSION" -o client-connect.msi client-connect.
 mkdir -p "/out/$INSTALL_TOKEN"
 cp client-connect.msi "/out/$INSTALL_TOKEN/ClientConnect.msi"
 chmod 755 /out "/out/$INSTALL_TOKEN"; chmod 644 "/out/$INSTALL_TOKEN/ClientConnect.msi"
-echo "Built ClientConnect.msi $VERSION for $MESH_HOST with camera sharing"
+echo "Built ClientConnect.msi $VERSION for $MESH_HOST with camera sharing and remote-maintenance overlay"

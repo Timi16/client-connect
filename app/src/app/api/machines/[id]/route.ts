@@ -14,7 +14,7 @@ export const PATCH = userRoute<Context>(async (request, { params }, user) => {
   if (enrollment !== undefined && !["pending", "approved"].includes(enrollment)) throw new UserError("Unknown approval state.");
   if (machine_type !== undefined && !["physical", "vm"].includes(machine_type)) throw new UserError("Unknown machine type.");
   if (parent_machine_id !== undefined && !isTextOrNull(parent_machine_id)) throw new UserError("Unknown host machine.");
-  core().updateMachine(user.id, (await params).id, { label, enrollment, machine_type, parent_machine_id });
+  await core().updateMachine(user.id, (await params).id, { label, enrollment, machine_type, parent_machine_id });
   return Response.json({ ok: true });
 });
 

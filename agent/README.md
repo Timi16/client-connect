@@ -6,7 +6,10 @@ camera sessions, claims one, and opens its capture page. There is no approval
 dialog: the administrator starts the camera, and the page turns it on
 automatically. The person at the computer can always press **Stop sharing**.
 
-See `docs/camera-sharing.md` for the full design.
+See `docs/camera-sharing.md` for the camera companion design, and
+`docs/remote-maintenance-overlay.md` for the remote-maintenance overlay companion
+(`overlay-agent.ts` and `overlay-window.ps1`), which shares `camera-agent.json`
+and `camera-secret` and is installed by the same MSI.
 
 ## Requirements
 

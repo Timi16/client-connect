@@ -99,8 +99,16 @@ function deviceSecret(): string {
   }
   mkdirSync(dirname(secretPath), { recursive: true });
   const secret = randomBytes(32).toString("base64url");
-  writeFileSync(secretPath, secret, { mode: 0o600 });
-  return secret;
+  try {
+    // The maintenance overlay companion shares this secret and may start at the
+    // same moment; exclusive create makes both processes agree on one value.
+    writeFileSync(secretPath, secret, { mode: 0o600, flag: "wx" });
+    return secret;
+  } catch {
+    const existing = readFileSync(secretPath, "utf8").trim();
+    if (existing.length >= 32) return existing;
+    throw new Error("The camera agent secret file could not be created or read.");
+  }
 }
 
 async function nodeIdFromMeshAgent(): Promise<string> {

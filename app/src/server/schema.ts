@@ -49,7 +49,10 @@ export const SCHEMA = `
     started_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     ended_at INTEGER,
-    status TEXT NOT NULL CHECK (status IN ('active','ending','ended','expired'))
+    status TEXT NOT NULL CHECK (status IN ('active','ending','ended','expired')),
+    -- Last time the device companion confirmed that a verified local
+    -- maintenance notice was actually displayed for this session.
+    device_confirmed_at INTEGER
   ) STRICT;
 
   -- One installed camera agent per machine. The secret is generated on the

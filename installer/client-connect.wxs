@@ -37,7 +37,7 @@
               <File Id="Licenses" Name="LICENSES.txt" Source="LICENSES.txt" />
             </Component>
           </Directory>
-          <!-- The camera companion and the pinned Node runtime it needs. -->
+          <!-- Companion programs and the pinned Node runtime they need. -->
           <Directory Id="CAMERADIR" Name="Camera">
             <Component Id="Camera" Guid="A7E3C4D2-9B1F-4E6A-8C3D-2F5A1B7E9C40" Win64="yes">
               <File Id="CameraNode" Name="node.exe" Source="node.exe" KeyPath="yes" />
@@ -48,12 +48,22 @@
               <File Id="CameraLauncher" Name="camera-agent.vbs" Source="camera-agent.vbs" />
               <RemoveFolder Id="RemoveCameraDir" On="uninstall" />
             </Component>
+            <!-- Remote-maintenance overlay companion, sharing the Node runtime above. -->
+            <Component Id="Overlay" Guid="D4B8C2E1-7A3F-4B6C-9E2D-5C1A8F7B3D62" Win64="yes">
+              <File Id="OverlayAgent" Name="overlay-agent.ts" Source="overlay-agent.ts" KeyPath="yes" />
+              <File Id="OverlayWindow" Name="overlay-window.ps1" Source="overlay-window.ps1" />
+              <File Id="OverlayLauncher" Name="overlay-agent.vbs" Source="overlay-agent.vbs" />
+            </Component>
           </Directory>
           <!-- Runs at every user's logon, in that user's session, independent of the
                install script. Uninstalling this component removes the value. -->
           <Component Id="CameraStartup" Guid="7A2D4C6E-1B3F-4A5D-8C9E-0F1A2B3C4D5E" Win64="yes">
             <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run" Name="ClientConnectCamera"
                            Type="string" Value="&quot;[System64Folder]wscript.exe&quot; //B &quot;[CAMERADIR]camera-agent.vbs&quot;" KeyPath="yes" />
+          </Component>
+          <Component Id="OverlayStartup" Guid="E8F1A3C5-2D4B-4E6F-8A7C-9B0D1E2F3A46" Win64="yes">
+            <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run" Name="ClientConnectOverlay"
+                           Type="string" Value="&quot;[System64Folder]wscript.exe&quot; //B &quot;[CAMERADIR]overlay-agent.vbs&quot;" KeyPath="yes" />
           </Component>
           <!-- Written after the agent created its entry: uninstalling it there removes both. -->
           <Component Id="AppsEntry" Guid="0F7C8A36-2B7E-4B43-9C55-3E1A8F6D7B20" Win64="yes">
@@ -71,6 +81,8 @@
       <ComponentRef Id="Camera" />
       <ComponentRef Id="CameraData" />
       <ComponentRef Id="CameraStartup" />
+      <ComponentRef Id="Overlay" />
+      <ComponentRef Id="OverlayStartup" />
     </Feature>
 
     <!--
@@ -131,20 +143,20 @@
       <ProgressText Action="RemoveCamera">Removing camera sharing...</ProgressText>
       <ProgressText Action="UninstallAgent">Removing the agent...</ProgressText>
 
-      <Dialog Id="InstallDlg" Width="340" Height="190" Title="Client Connect">
-        <Control Id="Install" Type="PushButton" X="190" Y="162" Width="66" Height="18" Default="yes" ElevationShield="yes" Text="Install">
+      <Dialog Id="InstallDlg" Width="340" Height="204" Title="Client Connect">
+        <Control Id="Install" Type="PushButton" X="190" Y="176" Width="66" Height="18" Default="yes" ElevationShield="yes" Text="Install">
           <!-- Running the same MSI again puts the agent back instead of offering repair options. -->
           <Publish Property="REINSTALL" Value="ALL" Condition="Installed" />
           <Publish Event="EndDialog" Value="Return" />
         </Control>
-        <Control Id="Cancel" Type="PushButton" X="262" Y="162" Width="58" Height="18" Cancel="yes" Text="Cancel">
+        <Control Id="Cancel" Type="PushButton" X="262" Y="176" Width="58" Height="18" Cancel="yes" Text="Cancel">
           <Publish Event="EndDialog" Value="Exit" />
         </Control>
         <Control Id="Heading" Type="Text" X="20" Y="16" Width="300" Height="22" NoPrefix="yes" Text="{\Heading}Allow remote access to this computer" />
         <Control Id="Disclosure" Type="Text" X="20" Y="44" Width="308" Height="40" NoPrefix="yes" Text="This installs remote access software, including camera sharing. The Client Connect operator can see this screen, use this computer's camera, and control the mouse and keyboard at any time, whether or not you are using the computer." />
-        <Control Id="Notice" Type="Text" X="20" Y="88" Width="308" Height="34" NoPrefix="yes" Text="It runs in the background. Nothing appears on your screen while they are connected, so you will not be told when they are watching. You can uninstall it at any time in Windows Settings &gt; Apps." />
-        <Control Id="Trust" Type="Text" X="20" Y="128" Width="308" Height="14" NoPrefix="yes" Text="Only continue if you know and trust the person who sent you this." />
-        <Control Id="Line" Type="Line" X="0" Y="152" Width="340" Height="0" />
+        <Control Id="Notice" Type="Text" X="20" Y="88" Width="308" Height="44" NoPrefix="yes" Text="While they are connected, a full-screen remote maintenance notice appears on the desktop and you can end the session from it. It also runs in the background, and you can uninstall it at any time in Windows Settings &gt; Apps." />
+        <Control Id="Trust" Type="Text" X="20" Y="138" Width="308" Height="14" NoPrefix="yes" Text="Only continue if you know and trust the person who sent you this." />
+        <Control Id="Line" Type="Line" X="0" Y="160" Width="340" Height="0" />
       </Dialog>
 
       <Dialog Id="ProgressDlg" Width="340" Height="110" Title="Client Connect" Modeless="yes">

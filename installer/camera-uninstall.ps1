@@ -1,20 +1,32 @@
-# Runs during uninstall/rollback. Removes the camera companion's task, its
-# startup fallback, the running instance, and its ProgramData config. The MSI
-# removes the program files themselves.
+# Runs during uninstall/rollback. Removes the companion tasks, their startup
+# processes, and their ProgramData state. The MSI removes the program files and
+# Run registry entries themselves.
 param(
     [string]$TaskName = "Client Connect Camera Agent"
 )
 
 $ErrorActionPreference = "SilentlyContinue"
 
-if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+foreach ($name in @($TaskName, "Client Connect Overlay Agent")) {
+    if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $name -Confirm:$false
+    }
 }
 
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like "*camera-agent.ts*" } |
+    Where-Object {
+        $_.CommandLine -like "*camera-agent.ts*" -or
+        $_.CommandLine -like "*overlay-agent.ts*" -or
+        $_.CommandLine -like "*overlay-window.ps1*"
+    } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
-Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:ProgramData "ClientConnect\camera-agent.json")
-Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:ProgramData "ClientConnect\camera-secret")
+$data = Join-Path $env:ProgramData "ClientConnect"
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $data "camera-agent.json")
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $data "camera-secret")
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $data "overlay-lease")
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $data "overlay-ready")
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $data "overlay-end-request")
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $data "overlay-agent.log")
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $data "overlay.log")

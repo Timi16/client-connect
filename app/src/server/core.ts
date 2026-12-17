@@ -8,6 +8,7 @@ import { setMeshGroup, type User } from "./users";
 import { db } from "./db";
 import { env } from "./env";
 import { MeshClient } from "./mesh";
+import { confirmOverlayDevice, deviceConfirmationExpired, openSessionsForDevice, overlayActive as deviceOverlayActive } from "./overlay-store";
 import {
   cameraCaptureInfo,
   cameraDeviceBySecret,
@@ -33,7 +34,9 @@ import {
 
 type MachineRow = Machine & { meshcentral_device_id: string; user_id: string };
 interface SessionRow {
-  id: string; machine_id: string; mesh_share_id: string; expires_at: number; status: string; device_id: string;
+  id: string; machine_id: string; mesh_share_id: string; started_at: number; expires_at: number;
+  ended_at: number | null; status: string; device_id: string; enrollment: Enrollment;
+  device_confirmed_at: number | null;
 }
 
 const PING_TIMEOUT = 2 * 60_000;
@@ -211,7 +214,7 @@ class Core extends EventEmitter {
     return row;
   }
 
-  updateMachine(userId: string, id: string, change: { label?: string | null; enrollment?: Enrollment; machine_type?: MachineType; parent_machine_id?: string | null }) {
+  async updateMachine(userId: string, id: string, change: { label?: string | null; enrollment?: Enrollment; machine_type?: MachineType; parent_machine_id?: string | null }) {
     const row = this.machine(userId, id);
     const type = change.machine_type ?? row.machine_type;
     let parent = change.parent_machine_id === undefined ? row.parent_machine_id : change.parent_machine_id;
@@ -225,10 +228,15 @@ class Core extends EventEmitter {
     }
     if (change.enrollment) this.removals.delete(row.meshcentral_device_id);
     const label = change.label === undefined ? row.label : change.label?.trim() || null;
+    const enrollment = change.enrollment ?? row.enrollment;
     db().prepare("UPDATE machines SET label = ?, enrollment = ?, machine_type = ?, parent_machine_id = ? WHERE id = ?")
-      .run(label, change.enrollment ?? row.enrollment, type, parent, id);
-    // Un-approving a machine must also stop a camera feed that is already running.
-    if (change.enrollment && change.enrollment !== "approved") closeCameraSessionsForMachine(db(), id);
+      .run(label, enrollment, type, parent, id);
+    if (enrollment !== "approved") {
+      // Un-approving a machine must stop camera and remote desktop access that
+      // is already in progress, not just refuse the next session.
+      closeCameraSessionsForMachine(db(), id);
+      for (const session of this.openSessions("s.machine_id = ?", id)) await this.endSession(session.id);
+    }
     this.changed();
   }
 
@@ -363,7 +371,7 @@ class Core extends EventEmitter {
 
   private openSessions(where = "1 = 1", ...params: string[]): SessionRow[] {
     return db().prepare(`
-      SELECT s.*, m.meshcentral_device_id AS device_id FROM remote_sessions s
+      SELECT s.*, m.meshcentral_device_id AS device_id, m.enrollment AS enrollment FROM remote_sessions s
       JOIN machines m ON m.id = s.machine_id WHERE s.ended_at IS NULL AND ${where}`).all(...params) as unknown as SessionRow[];
   }
 
@@ -421,6 +429,29 @@ class Core extends EventEmitter {
     if (session) await this.endSession(id);
   }
 
+  /**
+   * Whether this device should show the local remote-maintenance overlay.
+   * `shown` means the companion has verified that the notice is actually on
+   * screen; only that confirms the server-side heartbeat. A session that stops
+   * being confirmed is revoked by sweep().
+   */
+  overlayState(device: CameraDevice, shown: boolean): { active: boolean } {
+    const active = deviceOverlayActive(db(), device);
+    if (active && shown) confirmOverlayDevice(db(), device);
+    return { active };
+  }
+
+  /**
+   * Called by the local maintenance overlay's End button. Closes every open
+   * remote session for this device's own machine (never another tenant's).
+   */
+  async endDeviceSessions(device: CameraDevice): Promise<number> {
+    const sessions = openSessionsForDevice(db(), device);
+    for (const session of sessions) await this.endSession(session.id);
+    if (sessions.length) this.changed();
+    return sessions.length;
+  }
+
   /** This tenant's recent remote sessions, newest first, for the Activity page. */
   listSessions(userId: string): SessionInfo[] {
     return db().prepare(`
@@ -447,7 +478,7 @@ class Core extends EventEmitter {
     if (!session) return;
     db().prepare("UPDATE remote_sessions SET status = 'ending' WHERE id = ?").run(id);
     try {
-      this.mesh.removeShare(session.device_id, session.mesh_share_id);
+      await this.mesh.removeShare(session.device_id, session.mesh_share_id);
       void this.mesh.setRemoteCursorVisibility(session.device_id, true);
       db().prepare("UPDATE remote_sessions SET status = ?, ended_at = ? WHERE id = ?").run(final, Date.now(), id);
       this.pings.delete(id);
@@ -470,6 +501,22 @@ class Core extends EventEmitter {
           db().prepare("UPDATE remote_sessions SET status = 'expired', ended_at = ? WHERE id = ?").run(now, session.id);
           this.pings.delete(session.id);
           this.screens.delete(session.id);
+          continue;
+        }
+        // Losing approval or losing the device's confirmation of a visible
+        // notice revokes remote control itself, not merely the local overlay.
+        const lostAuthorization = session.enrollment !== "approved";
+        const lostDevice = deviceConfirmationExpired(session, now);
+        if (lostAuthorization || lostDevice) {
+          // Mark it ending now even if MeshCentral is unreachable, so it
+          // cannot look active while removal is pending.
+          db().prepare("UPDATE remote_sessions SET status = 'ending' WHERE id = ? AND status = 'active'").run(session.id);
+          if (this.mesh.connected) {
+            console.error(lostAuthorization
+              ? `Ending session ${session.id}: machine is no longer approved.`
+              : `Ending session ${session.id}: device confirmation expired.`);
+            await this.endSession(session.id);
+          }
           continue;
         }
         if (!this.pings.has(session.id)) this.pings.set(session.id, now); // after an app restart

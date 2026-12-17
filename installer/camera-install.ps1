@@ -1,11 +1,10 @@
 # Run by the MSI as SYSTEM after the files are installed. Its only job is to
-# start the camera companion right now, in the signed-in user's session, instead
-# of waiting for the next logon. It is deliberately best-effort: the MSI also
-# puts a launcher in the all-users Startup folder, so the companion starts at
-# logon even when this script cannot. Every step is written to a log for support.
+# start the companion programs right now, in the signed-in user's session,
+# instead of waiting for the next logon. It is deliberately best-effort: the
+# MSI also adds an HKLM Run entry, so the companions start at logon even when
+# this script cannot. Every step is written to a log for support.
 param(
-    [Parameter(Mandatory = $true)][string]$Dir,
-    [string]$TaskName = "Client Connect Camera Agent"
+    [Parameter(Mandatory = $true)][string]$Dir
 )
 
 $ErrorActionPreference = "Continue"
@@ -19,14 +18,11 @@ function Note([string]$Message) {
     }
 }
 
-Note "camera setup start (Dir=$Dir)"
+Note "companion setup start (Dir=$Dir)"
 
 try {
-    $vbs = Join-Path $Dir "camera-agent.vbs"
-    if (-not (Test-Path $vbs)) { throw "Missing $vbs" }
-
     # A previous version restricted this folder to one account. Restore normal
-    # inheritance so every user who logs on can read the config.
+    # inheritance so every user who logs on can read the config and secret.
     $configDir = Join-Path $env:ProgramData "ClientConnect"
     try {
         $acl = Get-Acl -Path $configDir
@@ -39,22 +35,48 @@ try {
 
     $user = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
     if (-not $user) {
-        Note "no signed-in user; the Startup entry starts the companion at next logon"
+        Note "no signed-in user; the Run entries start the companions at next logon"
         exit 0
     }
 
     $wscript = Join-Path $env:SystemRoot "System32\wscript.exe"
-    $action = New-ScheduledTaskAction -Execute $wscript -Argument "//B `"$vbs`""
-    # No trigger: this task only starts the companion now. The Startup entry is
-    # what starts it at future logons, so there is never a duplicate copy.
-    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Principal $principal -Force `
-        -Description "Starts the Client Connect camera companion now; it also starts from the Startup folder at logon." | Out-Null
+    $companions = @(
+        @{
+            Label       = "camera"
+            Launcher    = "camera-agent.vbs"
+            TaskName    = "Client Connect Camera Agent"
+            Description = "Starts the Client Connect camera companion now; it also starts at logon."
+        },
+        @{
+            Label       = "remote-maintenance overlay"
+            Launcher    = "overlay-agent.vbs"
+            TaskName    = "Client Connect Overlay Agent"
+            Description = "Starts the Client Connect remote-maintenance overlay companion now; it also starts at logon."
+        }
+    )
 
-    Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
-    Note "started the companion in $user's session"
+    foreach ($companion in $companions) {
+        try {
+            $vbs = Join-Path $Dir $companion.Launcher
+            if (-not (Test-Path $vbs)) {
+                Note "missing $vbs; skipping $($companion.Label) companion"
+                continue
+            }
+            $action = New-ScheduledTaskAction -Execute $wscript -Argument "//B `"$vbs`""
+            # No trigger: this task only starts the companion now. The Run entry
+            # starts it at future logons, so there is never a duplicate copy.
+            $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+            Register-ScheduledTask -TaskName $companion.TaskName -Action $action -Principal $principal -Force `
+                -Description $companion.Description | Out-Null
+
+            Start-ScheduledTask -TaskName $companion.TaskName -ErrorAction Stop
+            Note "started the $($companion.Label) companion in $user's session"
+        } catch {
+            Note "could not start $($companion.Label) now: $($_.Exception.Message). The Run entry starts it at next logon."
+        }
+    }
 } catch {
-    Note "could not start now: $($_.Exception.Message). The Startup entry starts it at next logon."
+    Note "setup failed: $($_.Exception.Message). The Run entries start both companions at next logon."
 }
 
 exit 0
