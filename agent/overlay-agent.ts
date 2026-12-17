@@ -55,6 +55,16 @@ export function confirmationExpired(lastConfirmedAt: number, now: number, graceM
 /** How old the window's "notice is really visible" timestamp may be. */
 export const OVERLAY_READY_MAX_AGE_MS = 4_000;
 
+/** Restart backoff after an unexpected overlay-window exit; recovers well inside the server's 30s heartbeat timeout. */
+export const OVERLAY_RESTART_BASE_MS = 1_500;
+export const OVERLAY_RESTART_MAX_MS = 10_000;
+
+export function overlayRestartDelayMs(consecutiveFailures: number): number {
+  const raw = Number.isFinite(consecutiveFailures) ? Math.floor(consecutiveFailures) : 10;
+  const failures = Math.max(1, Math.min(10, raw));
+  return Math.min(OVERLAY_RESTART_MAX_MS, OVERLAY_RESTART_BASE_MS * Math.pow(2, failures - 1));
+}
+
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const configPath = process.env.CC_OVERLAY_CONFIG ?? process.env.CC_CAMERA_CONFIG ??
   join(process.env.ProgramData ?? (process.platform === "win32" ? "C:\\ProgramData" : "/var/lib"), "ClientConnect", "camera-agent.json");
@@ -262,14 +272,33 @@ async function main(): Promise<void> {
 
   interface RunningOverlay { proc: ChildProcess; stopping: boolean; }
   let overlay: RunningOverlay | null = null;
-  let crashBackoffUntil = 0;
+  let nextSpawnAt = 0;
+  let overlayFailures = 0;
   let lastActiveConfirmed = 0;
   let nextRegisterAt = 0;
+
+  function captureOutput(stream: NodeJS.ReadableStream | null, label: string): void {
+    if (!stream) return;
+    stream.setEncoding("utf8");
+    let pending = "";
+    stream.on("data", (chunk: string) => {
+      pending += chunk;
+      let index = pending.indexOf("\n");
+      while (index >= 0) {
+        const line = pending.slice(0, index).trimEnd();
+        pending = pending.slice(index + 1);
+        if (line) log(`${label}: ${line}`);
+        index = pending.indexOf("\n");
+      }
+      if (pending.length > 4_000) pending = pending.slice(-2_000);
+    });
+  }
 
   function spawnOverlay(): void {
     if (!existsSync(overlayWindowScript)) {
       log(`missing ${overlayWindowScript}; cannot show the maintenance overlay`);
-      crashBackoffUntil = Date.now() + 30_000;
+      overlayFailures++;
+      nextSpawnAt = Date.now() + 30_000;
       return;
     }
     clearReady();
@@ -285,31 +314,41 @@ async function main(): Promise<void> {
     ];
     let proc: ChildProcess;
     try {
-      proc = spawn(powershell, args, { stdio: "ignore", windowsHide: true });
+      proc = spawn(powershell, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     } catch (error) {
       log(`could not start overlay window: ${(error as Error).message}`);
-      crashBackoffUntil = Date.now() + 30_000;
+      overlayFailures++;
+      nextSpawnAt = Date.now() + overlayRestartDelayMs(overlayFailures);
       return;
     }
     const running: RunningOverlay = { proc, stopping: false };
     overlay = running;
     log(`showing maintenance overlay (pid ${proc.pid ?? "?"})`);
+    captureOutput(proc.stdout, "overlay stdout");
+    captureOutput(proc.stderr, "overlay stderr");
     proc.on("error", (error) => {
       if (overlay === running) overlay = null;
+      clearReady();
+      overlayFailures++;
       log(`overlay process error: ${error.message}`);
-      crashBackoffUntil = Date.now() + 15_000;
+      nextSpawnAt = Date.now() + overlayRestartDelayMs(overlayFailures);
     });
-    proc.on("exit", (code) => {
+    proc.on("exit", (code, signal) => {
       if (overlay === running) overlay = null;
       if (running.stopping) return;
-      log(`overlay window exited unexpectedly (code ${code ?? "?"})`);
-      crashBackoffUntil = Date.now() + (code === 0 ? 2_000 : 15_000);
+      clearReady();
+      overlayFailures++;
+      const delayMs = overlayRestartDelayMs(overlayFailures);
+      log(`overlay window exited unexpectedly (code ${code ?? "?"}, signal ${signal ?? "none"}); restarting in ${delayMs}ms`);
+      nextSpawnAt = Date.now() + delayMs;
     });
   }
 
   function stopOverlay(reason: string): void {
     clearLease();
     clearReady();
+    overlayFailures = 0;
+    nextSpawnAt = 0;
     if (!overlay) return;
     log(`hiding maintenance overlay (${reason})`);
     overlay.stopping = true;
@@ -361,11 +400,12 @@ async function main(): Promise<void> {
 
     try {
       const shown = overlay !== null && !overlay.stopping && overlayReady(Date.now());
+      if (shown) overlayFailures = 0;
       const state = await api<OverlayState>(`/api/agent/overlay${shown ? "?shown=1" : ""}`, {});
       if (state.active === true) {
         lastActiveConfirmed = Date.now();
         writeLease();
-        if (!overlay && Date.now() >= crashBackoffUntil) spawnOverlay();
+        if (!overlay && Date.now() >= nextSpawnAt) spawnOverlay();
       } else {
         lastActiveConfirmed = 0;
         stopOverlay("no active remote support session");
