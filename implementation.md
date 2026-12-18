@@ -6,7 +6,7 @@ This file summarizes what is implemented for the Windows-style remote maintenanc
 
 When an authorized remote support session is active on a Windows machine:
 
-- the local user sees a full-screen Client Connect maintenance notice for five minutes (no End button);
+- the local user sees a full-screen Client Connect maintenance notice for five minutes, with a visible **End remote support session** button they can press at any time to stop the session immediately;
 - the remote operator still sees and controls the real desktop through MeshCentral;
 - the overlay is not included in MeshCentral's screen capture (subject to real Windows verification);
 - the overlay appears and disappears automatically with Maintenance mode and its five-minute window;
@@ -19,11 +19,12 @@ When an authorized remote support session is active on a Windows machine:
 
 The previous `WM_NCHITTEST → HTTRANSPARENT` hook was incorrect: Windows only forwards to windows in the same thread, so cross-process clicks and MeshAgent `SendInput` still hit the overlay.
 
-The overlay now uses one top-level WinForms/GDI window:
+The overlay uses two top-level WinForms/GDI windows:
 
-- **Visual notice window**: `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` + `SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)` (opaque visually, excluded from hit-testing across processes). No interactive controls and no End button.
+- **Visual notice window**: `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` + `SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)` (opaque visually, excluded from hit-testing across processes). No interactive controls.
+- **End-button window**: a separate non-layered top-level window, also `WDA_EXCLUDEFROMCAPTURE`, topmost and no-activate. It is the only surface that receives clicks; pressing it writes `overlay-end-request`, which the agent delivers to `POST /api/agent/overlay/end`. Everything outside the button stays click-through to the real desktop.
 
-The window is positioned using Win32 coordinates (`GetSystemMetrics` virtual screen) to span all monitors. Maintenance mode is a five-minute window enforced by the server (`MAINTENANCE_WINDOW_MS = 300000`); after it ends the notice hides and the remote session continues.
+The visual window is positioned using Win32 coordinates (`GetSystemMetrics` virtual screen) to span all monitors. Maintenance mode is a five-minute window enforced by the server (`MAINTENANCE_WINDOW_MS = 300000`); after it ends the notice hides and the remote session continues.
 
 ### 2. Capture exclusion handling and honest verification bounds
 
@@ -62,7 +63,7 @@ Schema / migration:
 Routes:
 
 - `GET /api/agent/overlay?shown=1` confirms heartbeat only while a session has maintenance mode on inside its five-minute window and the device has a verified-visible notice.
-- `POST /api/agent/overlay/end` remains as a device-authenticated endpoint that ends this device's machine's sessions; the local overlay no longer calls it (no End button).
+- `POST /api/agent/overlay/end` is the device-authenticated endpoint that ends this device's machine's sessions; the overlay's **End remote support session** button writes `overlay-end-request` and the agent delivers it here, ending the session immediately via `Core.endSession`.
 - `PATCH /api/sessions/:id` with `{ maintenance: boolean }` toggles maintenance mode for the owner's active session; `POST /api/sessions/:id/ping` returns `{ screen, maintenance }`.
 - `PATCH /api/machines/:id` awaits the async `updateMachine`.
 
@@ -80,9 +81,9 @@ Routes:
 
 `agent/overlay-window.ps1`:
 
-- Single-window WinForms/GDI architecture (layered click-through visual only; no End button or interactive controls).
+- Two-window WinForms/GDI architecture: a layered click-through visual notice plus a separate non-layered **End remote support session** button window (the only click surface).
 - WDA application, style setup, topmost reassertion, no-activate behavior; refuses to run below Windows build 19041.
-- Card text tells the user the notice closes automatically after five minutes; there is no button, ending state, or end-request write.
+- Card text tells the user the notice closes automatically after five minutes and to press the red End button to stop the session; clicking End writes `overlay-end-request` and shows an "Ending remote support..." state.
 - Startup BitBlt capture probe: samples the `#010203` probe marker with `BitBlt(..., SRCCOPY | CAPTUREBLT)` from the screen DC. If the marker is seen, the sample is black (unverifiable), or the probe stays unavailable after retries, the script logs and closes the window without writing ready. Ready file is written only after the probe passes, then touched every second.
 - Watchdog checks parent PID and lease freshness (15s stale) every second, removes ready and closes the window on failure, and re-asserts topmost.
 
@@ -143,7 +144,13 @@ The maintenance overlay now starts itself, independent of the camera companion:
 - Added `PATCH /api/sessions/:id` (`{ maintenance: boolean }`) and included `maintenance` in `POST /api/sessions/:id/ping` and `StartedSession`.
 - Added a **Maintenance mode** toggle button to the connected-session toolbar in `screen.tsx`; it controls the remote PC's local notice without affecting the operator's view. Server-only change: no new MSI/Windows reinstall is needed for this toggle once the overlay companion from the previous MSI is installed.
 
-### Latest pass: button-free five-minute window
+### Latest pass: End button restored alongside the five-minute window
+
+1. Restored the **End remote support session** button: `agent/overlay-window.ps1` and `agent/overlay-agent.ts` were returned to their button-working state (the separate non-layered button window, `-EndRequestPath`, the `overlay-end-request` write on click, and the agent's delivery to `POST /api/agent/overlay/end`). The server-side five-minute window (`overlay-store.ts`, `schema.ts`, `core.ts`, tests) was kept, so the notice still auto-hides after five minutes **and** the button is live the whole time it is shown.
+2. The button ends the session immediately via `Core.endSession` → `removeShare`. It does not wait for the five-minute window or any "maintenance complete" condition — the button is the person's own way to stop the session, so it must always work the instant it is pressed.
+3. Verified: embedded C# compiles clean under Mono `mcs` and Roslyn `csc`; `npm test` 51/51; agent tests 5/5; `npx tsc --noEmit` clean.
+
+### Earlier pass: button-free five-minute window (superseded by the pass above)
 
 1. Removed the End button window, its click handling, the `-EndRequestPath` argument, and all end-request handling from `agent/overlay-window.ps1` and `agent/overlay-agent.ts`. The overlay is now a single layered click-through WinForms/GDI notice with no interactive controls.
 2. Added the five-minute maintenance window in `app/src/server/overlay-store.ts`: `MAINTENANCE_WINDOW_MS = 300_000`, `maintenanceWindowExpired`, `clearExpiredMaintenanceMode`, and window checks in `overlayActive`, `confirmOverlayDevice`, and `deviceConfirmationExpired`. `Core.sweep()` clears expired maintenance mode without ending the remote session, so the notice auto-hides after five minutes while remote control continues.
@@ -157,7 +164,7 @@ The following earlier claims are no longer made because they were incorrect or u
 
 - **Against automatic notice**: the overlay now appears only when the operator turns on the dashboard **Maintenance mode** toggle during an active remote session (off by default). This is operator-controlled; turning it off hides the notice while leaving the remote session running.
 - `WM_NCHITTEST → HTTRANSPARENT` provides cross-process click-through — removed; replaced with layered `WS_EX_TRANSPARENT` visual window.
-- A local **End remote support session** button — removed; the notice is a five-minute window with no interactive controls, while the remote session continues after it hides.
+- A local **End remote support session** button — present and required: it ends the session immediately when pressed. (An earlier pass removed it; that removal was reverted because the button is the person's own way to stop the session.) The five-minute window governs only when the notice auto-hides, not whether the person can end the session.
 - Server-unreachable locally only hides overlay — server now sweeps stale device confirmation and calls `removeShare`; residual total app-server outage bounded by MeshCentral share expiry.
 - WDA exclusion proven for MeshCentral capture — only API application + GDI BitBlt probe implemented; real Windows verification checklist is mandatory and still outstanding in this environment.
 

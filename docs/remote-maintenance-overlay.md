@@ -14,10 +14,13 @@ minutes:
 - an animated activity indicator;
 - **A support technician is working on your device.**;
 - a clear statement that this is remote support, not a Windows Update;
+- a clearly visible **End remote support session** button;
 - a note that the notice closes automatically after five minutes.
 
-There is **no End button** on the notice and no interactive control in the
-overlay window.
+Pressing **End remote support session** ends the session immediately, through the
+same `Core.endSession` path as the dashboard. The button is live the whole time
+the notice is shown; it does **not** wait for the five-minute window or for any
+"maintenance complete" condition. It is the person's own way to stop the session.
 
 At the same time, the remote operator must see and control the real desktop
 through MeshCentral. The local notice must not appear in the operator's captured
@@ -53,11 +56,13 @@ overlay-agent.ts (per signed-in Windows user)
         |
         v
 overlay-window.ps1 (PowerShell + WinForms/GDI, signed-in user session)
-  visual window:  single layered + WS_EX_TRANSPARENT window (cross-process
+  visual window:  layered + WS_EX_TRANSPARENT window (cross-process
                   click-through), opaque alpha 255, WDA_EXCLUDEFROMCAPTURE,
                   topmost, no-activate, no interactive controls
+  button window:  separate non-layered top-level window, WDA_EXCLUDEFROMCAPTURE,
+                  topmost, no-activate; only it receives clicks (End session)
   startup probe:  GDI BitBlt from screen DC; if the overlay marker is captured,
-                  close the window and do not write the ready file
+                  close both windows and do not write the ready file
   ready file:     touched every second only after probe passes
         |
         v
@@ -150,8 +155,9 @@ closes both sides of a live share session.
   or the share expires; `SESSION_MINUTES` is the outer bound.
 - **Residual limit:** if the app server process/host is completely down, nothing
   can call MeshCentral `removeDeviceShare`; MeshCentral's share expiry
-  (`SESSION_MINUTES`, default 240) is the outer bound. The local End button has
-  been removed, so there is no local end request to queue.
+  (`SESSION_MINUTES`, default 240) is the outer bound. A local **End** click
+  while the server is down is queued in `overlay-end-request` and retried by the
+  agent as soon as the server returns.
 
 ## 3. Windows APIs, click-through, and capture exclusion
 
@@ -162,8 +168,8 @@ way as the camera companion.
 
 `WM_NCHITTEST` returning `HTTRANSPARENT` is **not** sufficient: Windows only
 forwards to windows in the same thread, so a cross-process click (including
-MeshAgent's `SendInput`) still hits the overlay. The overlay instead uses one
-top-level window:
+MeshAgent's `SendInput`) still hits the overlay. The overlay instead uses two
+top-level windows:
 
 - **Visual notice window**: has `WS_EX_LAYERED | WS_EX_TRANSPARENT |
   WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`, with `SetLayeredWindowAttributes(hwnd, 0,
@@ -171,9 +177,15 @@ top-level window:
   every process. It has no interactive controls. `WS_EX_TRANSPARENT` on a layered
   window makes Windows ignore the window shape for hit-testing and pass mouse
   input to windows underneath.
+- **End-button window**: a separate non-layered top-level window, also
+  `WDA_EXCLUDEFROMCAPTURE`, topmost and no-activate. Because it is not
+  `WS_EX_TRANSPARENT`, it is the only surface that receives clicks; clicking it
+  writes `overlay-end-request`, which the agent delivers to
+  `POST /api/agent/overlay/end`. Everything outside the button stays click-through
+  to the real desktop, so injected and local input reach the apps underneath.
 
-The window is sized/positioned with Win32 coordinates (`GetSystemMetrics` virtual
-screen) to cover multiple monitors.
+The visual window is sized/positioned with Win32 coordinates (`GetSystemMetrics`
+virtual screen) to cover multiple monitors.
 
 ### Capture exclusion and its verification limits
 
@@ -345,7 +357,7 @@ Preparation:
    the dashboard. Confirm the notice is not shown yet and the operator's stream
    shows the real desktop. Click **Maintenance mode** in the connected-session
    toolbar. Confirm the remote PC's local physical monitor shows **Remote
-   maintenance in progress** with no End button or other interactive control.
+   maintenance in progress** with a visible **End remote support session** button.
    Confirm the operator's stream still shows the real desktop with **no overlay
    pixels, no marker, and no black rectangle**. Confirm `overlay.log` contains
    `capture probe passed` and not `capture probe saw the overlay marker`. Click

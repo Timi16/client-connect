@@ -1,27 +1,28 @@
 # Client Connect remote-maintenance overlay.
 #
-# One full-screen WinForms/GDI VISUAL notice window in the signed-in user's
-# desktop, capture-excluded and click-through across processes using
-# WS_EX_LAYERED | WS_EX_TRANSPARENT.
+# Two cooperating WinForms/GDI top-level windows in the signed-in user's desktop:
+#   1. a full-screen VISUAL notice window, capture-excluded and click-through
+#      across processes using WS_EX_LAYERED | WS_EX_TRANSPARENT;
+#   2. a small separate INTERACTIVE End button window, capture-excluded and
+#      non-layered so only the button itself receives mouse input.
 #
-# Why layered + WS_EX_TRANSPARENT: WM_NCHITTEST/HTTRANSPARENT only forwards
-# mouse input to windows in the same thread, so it cannot provide cross-process
-# click-through for MeshAgent's injected clicks. A layered window with
-# WS_EX_TRANSPARENT is excluded from hit-testing for every process, so the
-# notice has no interactive controls and never receives local or injected
-# input. The notice is a five-minute window once Maintenance mode is enabled.
+# Why two windows: WM_NCHITTEST/HTTRANSPARENT only forwards mouse input to
+# windows in the same thread, so it cannot provide cross-process click-through
+# for MeshAgent's injected clicks. A layered window with WS_EX_TRANSPARENT is
+# excluded from hit-testing for every process. The button must stay a real
+# non-layered top-level window so the local user can click it.
 #
 # WinForms/GDI is used instead of WPF on purpose: WPF's transparent/layered
 # HwndTarget uses UpdateLayeredWindow, which conflicts with
 # SetWindowDisplayAffinity. This overlay keeps AllowsTransparency off (classic
 # SetLayeredWindowAttributes alpha 255) and calls SetWindowDisplayAffinity
-# AFTER the window is shown, then verifies GetWindowDisplayAffinity returns
+# AFTER the windows are shown, then verifies GetWindowDisplayAffinity returns
 # WDA_EXCLUDEFROMCAPTURE and re-applies/verifies on every watchdog tick.
 #
 # The visual window's layered + WDA_EXCLUDEFROMCAPTURE combination is checked
 # after first paint with a GDI BitBlt screen probe matching MeshAgent's capture
 # path (SRCCOPY and SRCCOPY|CAPTUREBLT). If the probe sees the overlay's marker
-# pixels, or display affinity cannot be applied/verified, the window closes
+# pixels, or display affinity cannot be applied/verified, both windows close
 # and the ready file is never written; the agent then stops confirming the
 # session heartbeat and the server ends the remote session. The probe is a
 # safety check, not a substitute for the real Windows verification checklist in
@@ -30,6 +31,7 @@
 param(
     [int]$ParentPid = 0,
     [string]$LeasePath = (Join-Path $env:ProgramData "ClientConnect\overlay-lease"),
+    [string]$EndRequestPath = (Join-Path $env:ProgramData "ClientConnect\overlay-end-request"),
     [string]$ReadyPath = (Join-Path $env:ProgramData "ClientConnect\overlay-ready"),
     [string]$LogPath = (Join-Path $env:ProgramData "ClientConnect\overlay.log")
 )
@@ -100,11 +102,23 @@ namespace ClientConnectOverlay
         public const int SM_YVIRTUALSCREEN = 77;
         public const int SM_CXVIRTUALSCREEN = 78;
         public const int SM_CYVIRTUALSCREEN = 79;
+        public const uint SPI_GETWORKAREA = 0x0030;
         public const uint SRCCOPY = 0x00CC0020;
         public const uint CAPTUREBLT = 0x40000000;
+        public const int WM_MOUSEACTIVATE = 0x0021;
+        public const int MA_NOACTIVATE = 3;
 
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         public static readonly IntPtr DpiAwarenessContextPerMonitorAwareV2 = new IntPtr(-4);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
 
         [DllImport("dwmapi.dll")]
         public static extern int DwmIsCompositionEnabled(out bool pfEnabled);
@@ -132,6 +146,9 @@ namespace ClientConnectOverlay
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref RECT pvParam, uint fWinIni);
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetDC(IntPtr hWnd);
@@ -323,6 +340,7 @@ namespace ClientConnectOverlay
         public static readonly uint MarkerRef1 = ToColorRef(MarkerColor1);
         public static readonly uint MarkerRef2 = ToColorRef(MarkerColor2);
 
+        private bool ending;
         private int screenOriginX;
         private int screenOriginY;
 
@@ -431,6 +449,12 @@ namespace ClientConnectOverlay
             Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         }
 
+        public void SetEnding(bool value)
+        {
+            ending = value;
+            Invalidate();
+        }
+
         private Rectangle ToClientMarker(Rectangle screenRect)
         {
             return new Rectangle(screenRect.X - screenOriginX, screenRect.Y - screenOriginY, screenRect.Width, screenRect.Height);
@@ -513,7 +537,7 @@ namespace ClientConnectOverlay
                 sf.Alignment = StringAlignment.Near;
                 sf.LineAlignment = StringAlignment.Near;
                 sf.Trimming = StringTrimming.Word;
-                g.DrawString("Client Connect remote support stays active only while the technician is connected. Windows and your apps remain unlocked and usable. This maintenance notice closes automatically after five minutes.", cardBodyFont, cardBodyBrush, cardBodyRect, sf);
+                g.DrawString("Client Connect remote support stays active only while the technician is connected. Windows and your apps remain unlocked and usable. To stop the session at any time, click the red End remote support session button shown on your primary display.", cardBodyFont, cardBodyBrush, cardBodyRect, sf);
             }
 
             float top = marginY + headerH + 22f * s;
@@ -522,7 +546,7 @@ namespace ClientConnectOverlay
             if (avail < 80f) avail = 80f;
 
             string heading = "Remote maintenance in progress";
-            string subtitleText = "A support technician is working on your device.";
+            string subtitleText = ending ? "Ending the remote support session..." : "A support technician is working on your device.";
             string noteText = "You may see the mouse move or windows open. That is the technician using remote support.";
 
             float stackContentW = Math.Max(120f, Math.Min(maxMiddleW * 0.84f, 1050f * s));
@@ -635,6 +659,187 @@ namespace ClientConnectOverlay
         }
     }
 
+    internal sealed class ButtonForm : Form
+    {
+        public delegate void ClickHandler();
+        public ClickHandler OnActivate;
+
+        private bool hover;
+        private bool pressed;
+        private bool clickEnabled = true;
+        private string caption = "End remote support session";
+        private readonly float scale;
+
+        public float ScaleFactor
+        {
+            get { return scale; }
+        }
+
+        public ButtonForm()
+        {
+            AutoScaleMode = AutoScaleMode.None;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            TopMost = true;
+            ControlBox = false;
+            Text = "Client Connect end remote support";
+            BackColor = Color.FromArgb(185, 28, 28);
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+
+            float dpi = 1f;
+            try
+            {
+                uint d = Native.GetDpiForSystem();
+                if (d >= 48 && d <= 960) dpi = d / 96f;
+            }
+            catch { }
+            scale = Math.Max(1f, Math.Min(dpi, 3f));
+            Size = new Size((int)Math.Round(380f * scale), (int)Math.Round(68f * scale));
+            Cursor = Cursors.Hand;
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.Style = unchecked((int)0x80000000);
+                cp.ExStyle |= Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE;
+                cp.ExStyle &= ~(Native.WS_EX_APPWINDOW | Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT);
+                return cp;
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Native.WM_MOUSEACTIVATE)
+            {
+                m.Result = (IntPtr)Native.MA_NOACTIVATE;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public void ApplyTopMost()
+        {
+            if (!IsHandleCreated) return;
+            Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        }
+
+        public void SetEnding(string text)
+        {
+            clickEnabled = false;
+            pressed = false;
+            hover = false;
+            caption = text;
+            Cursor = Cursors.Default;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            if (w <= 0 || h <= 0) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            RectangleF outer = new RectangleF(1f, 1f, w - 2f, h - 2f);
+            Color fill;
+            if (!clickEnabled || pressed) fill = Color.FromArgb(153, 27, 27);
+            else if (hover) fill = Color.FromArgb(185, 28, 28);
+            else fill = Color.FromArgb(220, 38, 38);
+            using (GraphicsPath path = UiDraw.RoundedRect(outer, 9f * scale))
+            using (SolidBrush brush = new SolidBrush(fill))
+            using (Pen pen = new Pen(clickEnabled ? Color.FromArgb(248, 113, 113) : Color.FromArgb(185, 28, 28), Math.Max(1f, 1.4f * scale)))
+            {
+                g.FillPath(brush, path);
+                g.DrawPath(pen, path);
+            }
+            using (Font font = UiDraw.CreateFont("Segoe UI", 16.5f * scale, FontStyle.Bold))
+            using (SolidBrush textBrush = new SolidBrush(clickEnabled ? Color.White : Color.FromArgb(205, 254, 226, 226)))
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                sf.Trimming = StringTrimming.Word;
+                g.DrawString(caption, font, textBrush, new RectangleF(4f, 0f, w - 8f, h), sf);
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            hover = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            hover = false;
+            if (!Capture) pressed = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool over = ClientRectangle.Contains(e.Location);
+            if (hover != over)
+            {
+                hover = over;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (clickEnabled && e.Button == MouseButtons.Left)
+            {
+                pressed = true;
+                Capture = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left) return;
+            bool wasPressed = pressed;
+            pressed = false;
+            Capture = false;
+            Invalidate();
+            if (wasPressed && clickEnabled && ClientRectangle.Contains(e.Location))
+            {
+                ClickHandler handler = OnActivate;
+                if (handler != null) handler();
+            }
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!Capture && pressed)
+            {
+                pressed = false;
+                Invalidate();
+            }
+        }
+    }
+
     internal sealed class OverlayController : ApplicationContext
     {
         private const long LeaseStaleMs = 15000;
@@ -642,10 +847,12 @@ namespace ClientConnectOverlay
 
         private readonly int parentPid;
         private readonly string leasePath;
+        private readonly string endRequestPath;
         private readonly string readyPath;
         private readonly int pid = Process.GetCurrentProcess().Id;
 
         private VisualForm visual;
+        private ButtonForm button;
         private Timer watchTimer;
         private Timer probeTimer;
         private bool closing;
@@ -670,10 +877,11 @@ namespace ClientConnectOverlay
 
         public int ExitCode { get; private set; }
 
-        public OverlayController(int parentPid, string leasePath, string readyPath)
+        public OverlayController(int parentPid, string leasePath, string endRequestPath, string readyPath)
         {
             this.parentPid = parentPid;
             this.leasePath = leasePath;
+            this.endRequestPath = endRequestPath;
             this.readyPath = readyPath;
         }
 
@@ -702,13 +910,18 @@ namespace ClientConnectOverlay
         {
             try
             {
-                OverlayLog.Write("starting overlay window (parent pid " + parentPid + ")");
+                OverlayLog.Write("starting overlay windows (parent pid " + parentPid + ")");
                 CaptureBackground();
                 visual = new VisualForm();
+                button = new ButtonForm();
+                button.OnActivate = new ButtonForm.ClickHandler(HandleEndClick);
 
                 visual.Show();
+                button.Show();
                 visual.SetFullscreenBounds();
                 visual.ApplyTopMost();
+                PositionButton();
+                button.ApplyTopMost();
 
                 if (!visual.LayerAttributesOk)
                 {
@@ -717,13 +930,14 @@ namespace ClientConnectOverlay
                 }
 
                 bool visualAffinity = EnsureAffinity(visual.Handle, "visual", true);
-                if (!visualAffinity)
+                bool buttonAffinity = EnsureAffinity(button.Handle, "button", true);
+                if (!visualAffinity || !buttonAffinity)
                 {
                     FailStartup("SetWindowDisplayAffinity failed or was not retained after show");
                     return false;
                 }
 
-                OverlayLog.Write("window shown: visual=WS_EX_LAYERED|WS_EX_TRANSPARENT with WDA_EXCLUDEFROMCAPTURE verified");
+                OverlayLog.Write("windows shown: visual=WS_EX_LAYERED|WS_EX_TRANSPARENT with WDA_EXCLUDEFROMCAPTURE verified; button=non-layered with WDA_EXCLUDEFROMCAPTURE verified");
 
                 watchTimer = new Timer();
                 watchTimer.Interval = 1000;
@@ -744,6 +958,11 @@ namespace ClientConnectOverlay
                             CloseOverlay("visual display affinity failed after window messages", 3);
                             return;
                         }
+                        if (!EnsureAffinity(button.Handle, "button(post-message)", true))
+                        {
+                            CloseOverlay("button display affinity failed after window messages", 3);
+                            return;
+                        }
                         try { visual.Refresh(); } catch { }
                     }));
                 }
@@ -755,7 +974,7 @@ namespace ClientConnectOverlay
             }
             catch (Exception ex)
             {
-                FailStartup("could not show overlay window: " + ex);
+                FailStartup("could not show overlay windows: " + ex);
                 return false;
             }
         }
@@ -768,6 +987,17 @@ namespace ClientConnectOverlay
             try { if (watchTimer != null) watchTimer.Stop(); } catch { }
             try { if (probeTimer != null) probeTimer.Stop(); } catch { }
             RemoveReady();
+            try
+            {
+                if (button != null)
+                {
+                    button.Hide();
+                    button.Close();
+                    button.Dispose();
+                    button = null;
+                }
+            }
+            catch { }
             try
             {
                 if (visual != null)
@@ -795,6 +1025,17 @@ namespace ClientConnectOverlay
             try { if (watchTimer != null) watchTimer.Stop(); } catch { }
             try { if (probeTimer != null) probeTimer.Stop(); } catch { }
             RemoveReady();
+            try
+            {
+                if (button != null)
+                {
+                    button.Hide();
+                    button.Close();
+                    button.Dispose();
+                    button = null;
+                }
+            }
+            catch { }
             try
             {
                 if (visual != null)
@@ -841,8 +1082,12 @@ namespace ClientConnectOverlay
 
         private bool VerifyAffinity()
         {
-            if (visual == null || !visual.IsHandleCreated) return false;
-            return EnsureAffinity(visual.Handle, "visual", false);
+            if (visual == null || button == null) return false;
+            if (!visual.IsHandleCreated || !button.IsHandleCreated) return false;
+            bool ok = true;
+            if (!EnsureAffinity(visual.Handle, "visual", false)) ok = false;
+            if (!EnsureAffinity(button.Handle, "button", false)) ok = false;
+            return ok;
         }
 
         private void RemoveReady()
@@ -876,6 +1121,53 @@ namespace ClientConnectOverlay
             catch (Exception ex)
             {
                 OverlayLog.Write("could not write ready marker: " + ex.Message);
+            }
+        }
+
+        private void PositionButton()
+        {
+            if (button == null || !button.IsHandleCreated) return;
+            Native.RECT work = new Native.RECT();
+            int left;
+            int top;
+            int right;
+            int bottom;
+            if (Native.SystemParametersInfo(Native.SPI_GETWORKAREA, 0, ref work, 0))
+            {
+                left = work.Left;
+                top = work.Top;
+                right = work.Right;
+                bottom = work.Bottom;
+            }
+            else
+            {
+                Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+                left = wa.Left;
+                top = wa.Top;
+                right = wa.Right;
+                bottom = wa.Bottom;
+            }
+            int margin = (int)Math.Round(32f * button.ScaleFactor);
+            int x = Math.Max(left, right - button.Width - margin);
+            int y = Math.Max(top, bottom - button.Height - margin);
+            Native.SetWindowPos(button.Handle, Native.HWND_TOPMOST, x, y, button.Width, button.Height, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+        }
+
+        private void HandleEndClick()
+        {
+            if (closing) return;
+            OverlayLog.Write("local user clicked End remote support session");
+            try
+            {
+                string dir = Path.GetDirectoryName(endRequestPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(endRequestPath, Clock.NowMs().ToString(CultureInfo.InvariantCulture), new UTF8Encoding(false));
+                if (button != null) button.SetEnding("Ending remote support...");
+                if (visual != null) visual.SetEnding(true);
+            }
+            catch (Exception ex)
+            {
+                OverlayLog.Write("could not write end request: " + ex.Message);
             }
         }
 
@@ -979,6 +1271,8 @@ namespace ClientConnectOverlay
                     visual.SetFullscreenBounds();
                     visual.ApplyTopMost();
                 }
+                PositionButton();
+                if (button != null) button.ApplyTopMost();
             }
             catch (Exception ex)
             {
@@ -1081,7 +1375,7 @@ namespace ClientConnectOverlay
             catch { }
         }
 
-        public static int Run(int parentPid, string leasePath, string readyPath, string logPath)
+        public static int Run(int parentPid, string leasePath, string endRequestPath, string readyPath, string logPath)
         {
             OverlayLog.Init(logPath);
             try
@@ -1106,7 +1400,7 @@ namespace ClientConnectOverlay
                     return 3;
                 }
 
-                OverlayController controller = new OverlayController(parentPid, leasePath, readyPath);
+                OverlayController controller = new OverlayController(parentPid, leasePath, endRequestPath, readyPath);
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
                 Application.ThreadException += delegate(object sender, System.Threading.ThreadExceptionEventArgs args)
                 {
@@ -1153,7 +1447,7 @@ namespace ClientConnectOverlay
 
     $code = 1
     try {
-        $code = [ClientConnectOverlay.OverlayHost]::Run([int]$ParentPid, $LeasePath, $ReadyPath, $LogPath)
+        $code = [ClientConnectOverlay.OverlayHost]::Run([int]$ParentPid, $LeasePath, $EndRequestPath, $ReadyPath, $LogPath)
     } catch {
         Write-Prelog "overlay host threw: $($_.Exception.ToString())"
         $code = 1

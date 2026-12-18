@@ -55,8 +55,10 @@ see their screen instead.
 
 The agent runs quietly in the background. During a remote session, the operator can turn on a dashboard **Maintenance mode** toggle; the person at
 the computer then sees a full-screen **Remote maintenance in progress** notice on
-their local monitor for five minutes. The notice is designed to stay out of
-your screen stream and not block their mouse or keyboard. The installer discloses
+their local monitor for five minutes, with an **End remote support session**
+button they can press at any time to stop the session immediately. The notice is
+designed to stay out of your screen stream and not block their mouse or keyboard
+(outside that button). The installer discloses
 remote access and the notice before they agree. They can also uninstall Client
 Connect from Windows Settings > Apps.
 
@@ -68,8 +70,10 @@ IP, and in `tunnel` mode it changes every time the tunnel restarts.
 
 While a remote session is active on Windows 10 version 2004 or newer, the operator can switch on **Maintenance mode** in the connected-session toolbar. The local
 screen then shows a full-screen Client Connect **Remote maintenance in progress**
-notice for five minutes. It uses `WDA_EXCLUDEFROMCAPTURE`, a layered click-through
-visual window, and a startup GDI capture probe. The overlay companion is included
+notice for five minutes, with a visible **End remote support session** button the
+person can press to stop the session at once. It uses `WDA_EXCLUDEFROMCAPTURE`, a
+layered click-through visual window plus a separate non-layered button window, and
+a startup GDI capture probe. The overlay companion is included
 in the same **Add machine** installer as the camera companion. Real Windows 10
 22H2 / Windows 11 verification is still required as described in the document
 below.
